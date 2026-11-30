@@ -77,7 +77,7 @@ def cmd_umap(args):
     from .embed import TooSmall, embed
     from .embeddings import expand
     from .plots import umap as uplot
-    from .plots.common import exists, figure_path, save
+    from .plots.common import figure_path, save
     from .views import DEFAULT_VIEWS
     views = args.view or DEFAULT_VIEWS
     for s in _sessions(args):
@@ -93,13 +93,13 @@ def cmd_umap(args):
             for view in views:
                 tag = f'{view}{"_only_" + _safe(args.only) if args.only else ""}'
                 path = figure_path(s, name, f'{tag}_{_suffix(s)}')
-                if args.skip_existing and exists(path):
+                if args.skip_existing and path.exists():
                     continue
                 save(uplot.figure(e, view, args.only), path)
         if args.grid and len(embs) > 1:
             for view in views:
                 path = figure_path(s, 'grids', f'{"+".join(args.embedding)}_{view}_{_suffix(s)}'.replace('{', '').replace('}', ''))
-                save(uplot.grid(embs, view, f'session {s.info.session} · {view}'), path, width=600 * len(embs), height=600)
+                save(uplot.grid(embs, view, f'session {s.info.session} · {view}'), path)
 
 
 def _safe(text):
@@ -118,14 +118,14 @@ def cmd_jumps(args):
         title = f'session {s.info.session} · {e.name} · {_suffix(s)}'
         out = ('jumps', e.name)
         save(ap.jump_histogram(steps, threshold, title), figure_path(s, *out, f'histogram_{_suffix(s)}'))
-        save(ap.jump_map(s, steps, threshold, title), figure_path(s, *out, f'maze_{_suffix(s)}'), width=900, height=800)
+        save(ap.jump_map(s, steps, threshold, title), figure_path(s, *out, f'maze_{_suffix(s)}'))
         for label in args.by:
             summary = jumps.by_group(steps, s, label, threshold)
             summary.to_csv(figure_path(s, *out, f'by_{label}_{_suffix(s)}', suffix='.csv'), index=False)
             if label == 'graph_location':
-                save(ap.graph_jump_map(s, summary, title), figure_path(s, *out, f'by_{label}_{_suffix(s)}'), width=1600, height=750)
+                save(ap.graph_jump_map(s, summary, title), figure_path(s, *out, f'by_{label}_{_suffix(s)}'))
             else:
-                save(ap.jump_bars(summary, label, threshold, title), figure_path(s, *out, f'by_{label}_{_suffix(s)}'), width=1500, height=600)
+                save(ap.jump_bars(summary, label, threshold, title), figure_path(s, *out, f'by_{label}_{_suffix(s)}'))
 
 
 def cmd_pairs(args):
@@ -136,19 +136,20 @@ def cmd_pairs(args):
     for s in _sessions(args):
         results = {}
         for source in [args.source] + ([args.compare] if args.compare else []):
-            trials, paths = pairs.trial_paths(s, pairs.coordinates(s, source), n)
+            coords = pairs.coordinates(s, source, sigma_bins=args.sigma, subsample=args.subsample)
+            trials, paths = pairs.trial_paths(s, coords, n)
             D = pairs.distance_matrix(paths)
             results[source] = (trials, D)
             np.savez(figure_path(s, 'pairs', f'{source}_{_suffix(s)}', suffix='.npz'), trials=trials, distances=D, paths=paths)
             save(ap.pair_heatmap(s, trials, D, args.by, f'session {s.info.session} · {source} · {len(trials)} trials'),
-                 figure_path(s, 'pairs', f'{source}_by_{args.by}_{_suffix(s)}'), width=950, height=900)
+                 figure_path(s, 'pairs', f'{source}_by_{args.by}_{_suffix(s)}'))
         if args.compare:
             (ta, Da), (tb, Db) = results[args.source], results[args.compare]
             common = np.intersect1d(ta, tb)
             ia, ib = np.searchsorted(ta, common), np.searchsorted(tb, common)
             Da, Db = Da[np.ix_(ia, ia)], Db[np.ix_(ib, ib)]
             fig, rho = ap.pair_scatter(Da, Db, args.source, args.compare, f'session {s.info.session}')
-            save(fig, figure_path(s, 'pairs', f'{args.source}_vs_{args.compare}_{_suffix(s)}'), width=800, height=750)
+            save(fig, figure_path(s, 'pairs', f'{args.source}_vs_{args.compare}_{_suffix(s)}'))
             pairs.rank_disagreement(common, Da, Db).to_csv(
                 figure_path(s, 'pairs', f'{args.source}_vs_{args.compare}_rank_disagreement_{_suffix(s)}', suffix='.csv'), index=False)
             print(f'  session {s.info.session}: {args.source} vs {args.compare} Spearman rho {rho:.3f} over {len(common)} trials')
@@ -179,7 +180,8 @@ def cmd_video(args):
     trials = tuple(int(x) for x in args.trials.split('-')) if args.trials else None
     for s in _sessions(args):
         render(s, args.layout, start=args.start, duration=args.duration, trials=trials, frame_time=args.frame,
-               embedding=args.embedding, view=args.view, preview=args.preview)
+               embedding=args.embedding, view=args.view, preview=args.preview,
+               embed_kwargs=dict(sigma_bins=args.sigma, subsample=args.subsample))
 
 
 STANDARD_EMBEDDINGS = ['full', 'correct_rewarded', 'patch_{p}_all', 'patch_{p}_post', 'decision_region',
@@ -191,7 +193,7 @@ def cmd_all(args):
     for info in config.resolve_sessions(args.session):
         if not is_fetched(info):
             fetch(info)
-    base = dict(session=args.session, bin=args.bin, sigma=None, subsample=args.subsample)
+    base = dict(session=args.session, bin=args.bin, sigma=args.sigma, subsample=args.subsample)
     t0 = time.time()
     cmd_umap(argparse.Namespace(**base, embedding=STANDARD_EMBEDDINGS, view=None, only=None, grid=False,
                                 skip_existing=True))

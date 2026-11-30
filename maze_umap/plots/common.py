@@ -7,8 +7,6 @@ from plotly.colors import qualitative
 from ..config import FIGURES, params
 from ..registry import get
 
-_png_failed = False
-
 
 def figure_path(session, *parts, suffix='.html'):
     """figures/<session>/<parts...>.html -- named by what made the figure."""
@@ -17,21 +15,10 @@ def figure_path(session, *parts, suffix='.html'):
     return path
 
 
-def save(fig, path, png=True, width=1000, height=800, log=print):
-    """HTML (interactive) and, if possible, a PNG of the starting view beside it."""
-    global _png_failed
+def save(fig, path, log=print):
+    """The figure as an interactive HTML file (no static image: kaleido is slow)."""
     fig.write_html(path, include_plotlyjs='cdn')
-    if png and not _png_failed:
-        try:
-            fig.write_image(path.with_suffix('.png'), width=width, height=height)
-        except Exception as e:      # kaleido missing or broken: keep going with HTML only
-            _png_failed = True
-            log(f'  (PNG export unavailable: {e}; writing HTML only)')
     log(f'  wrote {path.relative_to(FIGURES.parent)}')
-
-
-def exists(path):
-    return path.exists() and (_png_failed or path.with_suffix('.png').exists())
 
 
 def category_style(label, codes):

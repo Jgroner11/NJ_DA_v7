@@ -35,7 +35,7 @@ def load_layout(name, embedding=None, view=None):
     return yaml.safe_load(text)
 
 
-def build_panels(session, layout, unit, log=print):
+def build_panels(session, layout, unit, embed_kwargs=None, log=print):
     rows = []
     for row in layout['rows']:
         panels = []
@@ -43,7 +43,7 @@ def build_panels(session, layout, unit, log=print):
             if isinstance(spec, str):
                 panels.append(PANELS[spec](session, unit))
             elif 'embedding' in spec:
-                panels.append(PANELS['embedding'](session, unit, log=log, **spec))
+                panels.append(PANELS['embedding'](session, unit, log=log, embed_kwargs=embed_kwargs, **spec))
             elif 'behaviour' in spec:
                 panels.append(PANELS['behaviour'](session, unit, span=spec['behaviour']))
             else:
@@ -81,11 +81,11 @@ def compose(rows, backgrounds, bin_index, trail_rows):
 
 
 def render(session, layout_name, start=None, duration=None, trials=None, frame_time=None,
-           embedding=None, view=None, preview=False, log=print):
+           embedding=None, view=None, preview=False, embed_kwargs=None, log=print):
     layout = load_layout(layout_name, embedding, view)
     vp = params()['video']
     unit = int(layout.get('panel', vp['panel']) * (0.5 if preview else 1))
-    rows = build_panels(session, layout, unit, log=log)
+    rows = build_panels(session, layout, unit, embed_kwargs, log=log)
     log('  drawing backgrounds ...')
     backgrounds = [[p.background() for p in row] for row in rows]
     times = session.bins.time.to_numpy()

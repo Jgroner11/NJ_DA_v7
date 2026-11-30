@@ -91,10 +91,10 @@ class MazePanel(Panel):
 
 
 class EmbeddingPanel(Panel):
-    def __init__(self, session, unit, embedding, view='plain', trail_unfitted=True, log=print, **_):
+    def __init__(self, session, unit, embedding, view='plain', trail_unfitted=True, embed_kwargs=None, log=print, **_):
         super().__init__(session, unit)
         self.name, self.view = embedding, view
-        self.e = embed(session, embedding, log=log)
+        self.e = embed(session, embedding, log=log, **(embed_kwargs or {}))
         az, el = np.radians(params()['video']['views'].get(embedding, params()['video']['default_view']))
         rot_z = np.array([[np.cos(az), -np.sin(az), 0], [np.sin(az), np.cos(az), 0], [0, 0, 1]])
         rot_x = np.array([[1, 0, 0], [0, np.cos(el), -np.sin(el)], [0, np.sin(el), np.cos(el)]])

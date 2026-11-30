@@ -17,11 +17,11 @@ import pandas as pd
 from ..embed import embed
 
 
-def coordinates(session, source):
+def coordinates(session, source, **embed_kwargs):
     """Per-bin coordinates: 'maze' (head x, y in pixels) or an embedding name (its fitted points)."""
     if source == 'maze':
         return session.bins[['head_x', 'head_y']].to_numpy(float)
-    return embed(session, source).on_bins()
+    return embed(session, source, **embed_kwargs).on_bins()
 
 
 def trial_paths(session, coords, n_points):
