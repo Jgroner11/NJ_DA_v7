@@ -15,6 +15,17 @@ def figure_path(session, *parts, suffix='.html'):
     return path
 
 
+def fit_suffix(bin_ms, sigma=None, subsample=None):
+    """Filename tag for the fit settings: '100ms', plus '_s4' for a non-default
+    sigma and '_sub10' for a subsampled fit, so different fits never overwrite."""
+    tag = f'{bin_ms}ms'
+    if sigma is not None and sigma != params()['sigma_bins']:
+        tag += f'_s{sigma:g}'
+    if subsample:
+        tag += f'_sub{subsample}'
+    return tag
+
+
 def save(fig, path, log=print):
     """The figure as an interactive HTML file (no static image: kaleido is slow)."""
     fig.write_html(path, include_plotlyjs='cdn')

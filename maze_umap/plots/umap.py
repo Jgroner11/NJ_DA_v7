@@ -81,6 +81,30 @@ def figure(emb, view_name, only=None):
     return fig
 
 
+def sweep_page(cells, view_name, title, n_cols):
+    """One page of embeddings in a grid, n_cols per row, all under one view.
+
+    cells: (cell title, Embedding or None) in reading order; None leaves the
+    cell empty (e.g. a selection too small to fit at that setting).
+    """
+    n_rows = -(-len(cells) // n_cols)
+    fig = make_subplots(rows=n_rows, cols=n_cols, specs=[[{'type': 'scene'}] * n_cols] * n_rows,
+                        subplot_titles=[c[0] for c in cells], horizontal_spacing=0.01, vertical_spacing=0.06)
+    first = True
+    for i, (_, e) in enumerate(cells):
+        r, c = divmod(i, n_cols)
+        scene = f'scene{i + 1 if i else ""}'
+        if e is None:
+            continue
+        for tr in traces(e, view_name, legend=first):
+            fig.add_trace(tr, row=r + 1, col=c + 1)
+        fig.layout[scene].update(_scene(e.name))
+        first = False
+    fig.update_layout(title=title, height=430 * n_rows, legend=dict(itemsizing='constant'),
+                      margin=dict(l=0, r=0, t=70, b=0))
+    return fig
+
+
 def grid(embs, view_name, title):
     """Several embeddings side by side under one view (e.g. the four patches)."""
     fig = make_subplots(rows=1, cols=len(embs), specs=[[{'type': 'scene'}] * len(embs)],

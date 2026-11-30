@@ -70,6 +70,20 @@ def graph_jump_map(session, summary, title):
     return fig
 
 
+def step_histograms(cells, title):
+    """One line per sweep cell: the distribution of UMAP step distances, log-spaced bins."""
+    all_d = np.concatenate([d for _, d in cells])
+    edges = np.logspace(np.log10(max(np.percentile(all_d, 0.1), 1e-4)), np.log10(all_d.max()), 80)
+    centres = np.sqrt(edges[:-1] * edges[1:])
+    fig = go.Figure()
+    for name, d in cells:
+        counts, _ = np.histogram(d, edges)
+        fig.add_trace(go.Scatter(x=centres, y=counts / len(d), mode='lines', name=name))
+    fig.update_layout(title=f'{title} · UMAP distance from each bin to the next', xaxis_type='log', yaxis_type='log',
+                      xaxis_title='step distance', yaxis_title='fraction of steps')
+    return fig
+
+
 # ── pairs ──
 def pair_heatmap(session, trials, D, label, title):
     values = session.trials.set_index('trial')[label].reindex(trials).to_numpy()

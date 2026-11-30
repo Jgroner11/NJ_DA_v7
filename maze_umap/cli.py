@@ -8,6 +8,7 @@
     pairs SOURCE [--compare S]  per-trial resampled paths and their pairwise distances
     warp EMB [--by LABEL]       mean time-warped trajectory per label value
     video LAYOUT [...]          an mp4 (or --frame PNG) from a layout of panels
+    sweep EMB [--sigmas] [--bins]  one embedding across smoothing widths / bin sizes, side by side
     all                         every figure above for the standard set (no videos)
 
 Every command takes --session (default: all sessions in sessions.txt) and --bin.
@@ -28,8 +29,9 @@ def _sessions(args):
         yield Session(info.session, bin_ms=args.bin)
 
 
-def _suffix(s):
-    return f'{s.bin_ms}ms'
+def _suffix(s, args):
+    from .plots.common import fit_suffix
+    return fit_suffix(s.bin_ms, getattr(args, 'sigma', None), getattr(args, 'subsample', None))
 
 
 # ── commands ──
@@ -92,13 +94,13 @@ def cmd_umap(args):
             embs.append(e)
             for view in views:
                 tag = f'{view}{"_only_" + _safe(args.only) if args.only else ""}'
-                path = figure_path(s, name, f'{tag}_{_suffix(s)}')
+                path = figure_path(s, name, f'{tag}_{_suffix(s, args)}')
                 if args.skip_existing and path.exists():
                     continue
                 save(uplot.figure(e, view, args.only), path)
         if args.grid and len(embs) > 1:
             for view in views:
-                path = figure_path(s, 'grids', f'{"+".join(args.embedding)}_{view}_{_suffix(s)}'.replace('{', '').replace('}', ''))
+                path = figure_path(s, 'grids', f'{"+".join(args.embedding)}_{view}_{_suffix(s, args)}'.replace('{', '').replace('}', ''))
                 save(uplot.grid(embs, view, f'session {s.info.session} · {view}'), path)
 
 
@@ -115,17 +117,17 @@ def cmd_jumps(args):
     for s in _sessions(args):
         e = embed(s, args.embedding, sigma_bins=args.sigma, subsample=args.subsample)
         steps = jumps.step_table(e)
-        title = f'session {s.info.session} · {e.name} · {_suffix(s)}'
+        title = f'session {s.info.session} · {e.name} · {_suffix(s, args)}'
         out = ('jumps', e.name)
-        save(ap.jump_histogram(steps, threshold, title), figure_path(s, *out, f'histogram_{_suffix(s)}'))
-        save(ap.jump_map(s, steps, threshold, title), figure_path(s, *out, f'maze_{_suffix(s)}'))
+        save(ap.jump_histogram(steps, threshold, title), figure_path(s, *out, f'histogram_{_suffix(s, args)}'))
+        save(ap.jump_map(s, steps, threshold, title), figure_path(s, *out, f'maze_{_suffix(s, args)}'))
         for label in args.by:
             summary = jumps.by_group(steps, s, label, threshold)
-            summary.to_csv(figure_path(s, *out, f'by_{label}_{_suffix(s)}', suffix='.csv'), index=False)
+            summary.to_csv(figure_path(s, *out, f'by_{label}_{_suffix(s, args)}', suffix='.csv'), index=False)
             if label == 'graph_location':
-                save(ap.graph_jump_map(s, summary, title), figure_path(s, *out, f'by_{label}_{_suffix(s)}'))
+                save(ap.graph_jump_map(s, summary, title), figure_path(s, *out, f'by_{label}_{_suffix(s, args)}'))
             else:
-                save(ap.jump_bars(summary, label, threshold, title), figure_path(s, *out, f'by_{label}_{_suffix(s)}'))
+                save(ap.jump_bars(summary, label, threshold, title), figure_path(s, *out, f'by_{label}_{_suffix(s, args)}'))
 
 
 def cmd_pairs(args):
@@ -140,18 +142,18 @@ def cmd_pairs(args):
             trials, paths = pairs.trial_paths(s, coords, n)
             D = pairs.distance_matrix(paths)
             results[source] = (trials, D)
-            np.savez(figure_path(s, 'pairs', f'{source}_{_suffix(s)}', suffix='.npz'), trials=trials, distances=D, paths=paths)
+            np.savez(figure_path(s, 'pairs', f'{source}_{_suffix(s, args)}', suffix='.npz'), trials=trials, distances=D, paths=paths)
             save(ap.pair_heatmap(s, trials, D, args.by, f'session {s.info.session} · {source} · {len(trials)} trials'),
-                 figure_path(s, 'pairs', f'{source}_by_{args.by}_{_suffix(s)}'))
+                 figure_path(s, 'pairs', f'{source}_by_{args.by}_{_suffix(s, args)}'))
         if args.compare:
             (ta, Da), (tb, Db) = results[args.source], results[args.compare]
             common = np.intersect1d(ta, tb)
             ia, ib = np.searchsorted(ta, common), np.searchsorted(tb, common)
             Da, Db = Da[np.ix_(ia, ia)], Db[np.ix_(ib, ib)]
             fig, rho = ap.pair_scatter(Da, Db, args.source, args.compare, f'session {s.info.session}')
-            save(fig, figure_path(s, 'pairs', f'{args.source}_vs_{args.compare}_{_suffix(s)}'))
+            save(fig, figure_path(s, 'pairs', f'{args.source}_vs_{args.compare}_{_suffix(s, args)}'))
             pairs.rank_disagreement(common, Da, Db).to_csv(
-                figure_path(s, 'pairs', f'{args.source}_vs_{args.compare}_rank_disagreement_{_suffix(s)}', suffix='.csv'), index=False)
+                figure_path(s, 'pairs', f'{args.source}_vs_{args.compare}_rank_disagreement_{_suffix(s, args)}', suffix='.csv'), index=False)
             print(f'  session {s.info.session}: {args.source} vs {args.compare} Spearman rho {rho:.3f} over {len(common)} trials')
 
 
@@ -172,7 +174,7 @@ def cmd_warp(args):
             trials, warped, pre = warp.warp_trials(s, e, n)
             means = warp.group_means(s, trials, warped, args.by)
             save(ap.warp_figure(e, means, args.by, pre, f'session {s.info.session} · {name} · {len(trials)} trials'),
-                 figure_path(s, name, f'warp_by_{args.by}_{_suffix(s)}'))
+                 figure_path(s, name, f'warp_by_{args.by}_{_suffix(s, args)}'))
 
 
 def cmd_video(args):
@@ -182,6 +184,45 @@ def cmd_video(args):
         render(s, args.layout, start=args.start, duration=args.duration, trials=trials, frame_time=args.frame,
                embedding=args.embedding, view=args.view, preview=args.preview,
                embed_kwargs=dict(sigma_bins=args.sigma, subsample=args.subsample))
+
+
+def cmd_sweep(args):
+    from .analyses import jumps
+    from .embed import TooSmall, embed
+    from .embeddings import expand
+    from .plots import analyses as ap
+    from .plots import umap as uplot
+    from .plots.common import figure_path, save
+    from .session import Session
+    p = config.params()
+    bins = args.bins or [args.bin or p['bin_ms']]
+    sigmas = args.sigmas or [p['sigma_bins']]
+    views = args.view or ['session_time']
+    for info in config.resolve_sessions(args.session):
+        sessions = {b: Session(info.session, bin_ms=b) for b in bins}
+        first = sessions[bins[0]]
+        for name in expand(args.embedding, first):
+            cells = []
+            for b in bins:
+                for sg in sigmas:
+                    title = f'{b} ms bins, sigma {sg:g} ({b * sg:g} ms)'
+                    try:
+                        e = embed(sessions[b], name, sigma_bins=sg, subsample=args.subsample)
+                    except TooSmall as err:
+                        print(f'  {title}: skipped ({err})')
+                        e = None
+                    cells.append((title, e))
+            # a 2D sweep is a grid, bin sizes down the rows; a 1D sweep runs in rows of up to 5
+            n_cols = len(sigmas) if len(bins) > 1 and len(sigmas) > 1 else min(len(cells), 5)
+            tag = (f'{name}_b{"-".join(map(str, bins))}_s{"-".join(f"{x:g}" for x in sigmas)}'
+                   f'{"_sub" + str(args.subsample) if args.subsample else ""}')
+            for view in views:
+                save(uplot.sweep_page(cells, view, f'session {info.session} · {name} · {view}', n_cols),
+                     figure_path(first, 'sweeps', f'{tag}_{view}'))
+            steps = [(t, jumps.step_table(e).distance.to_numpy()) for t, e in cells if e is not None]
+            if steps:
+                save(ap.step_histograms(steps, f'session {info.session} · {name}'),
+                     figure_path(first, 'sweeps', f'{tag}_step_distances'))
 
 
 STANDARD_EMBEDDINGS = ['full', 'correct_rewarded', 'patch_{p}_all', 'patch_{p}_post', 'decision_region',
@@ -267,6 +308,16 @@ def main(argv=None):
     p.add_argument('--view', help='fills $view in the layout')
     p.add_argument('--preview', action='store_true', help='half size, every other frame')
     p.set_defaults(func=cmd_video)
+
+    p = sub.add_parser('sweep', help='one embedding across smoothing widths and/or bin sizes, side by side')
+    p.add_argument('embedding', nargs='+')
+    p.add_argument('--session', nargs='+', default=None)
+    p.add_argument('--sigmas', nargs='+', type=float, help='smoothing widths in bins (default: params sigma_bins)')
+    p.add_argument('--bins', nargs='+', type=int, help='bin sizes in ms (default: params bin_ms)')
+    p.add_argument('--bin', type=int, default=None, help=argparse.SUPPRESS)
+    p.add_argument('--view', nargs='+', help='view(s) to colour by, one page each (default: session_time)')
+    p.add_argument('--subsample', type=int, default=None, help='fit on every k-th bin, transform the rest')
+    p.set_defaults(func=cmd_sweep)
 
     p = common(sub.add_parser('all', help='the standard figures for every session (no videos)'))
     p.set_defaults(func=cmd_all)

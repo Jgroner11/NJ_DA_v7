@@ -31,7 +31,7 @@ python -m maze_umap <command> [arguments]
 | `--sigma` | Gaussian smoothing width in bins (default `sigma_bins`, 2) | `--sigma 0` (none) · `--sigma 4` |
 | `--subsample` | fit UMAP on every k-th bin and place the rest with `UMAP.transform`, for big fits (10 ms bins take hours otherwise) | `--subsample 10` |
 
-`--bin`, `--sigma` and `--subsample` are part of each fit's cache key, so changing them fits a new embedding and keeps the old one.
+`--bin`, `--sigma` and `--subsample` are part of each fit's cache key, so changing them fits a new embedding and keeps the old one. They are also in every output's filename: the bin size always (`_100ms`), a sigma when it differs from the default (`_100ms_s4`), and a subsampled fit (`_10ms_sub10`), so figures from different settings never overwrite each other.
 
 ## Commands
 
@@ -171,6 +171,33 @@ python -m maze_umap video patches --session 26 --trials 100-130
 ```
 Layouts live in `maze_umap/video/layouts/` (`grid`, `patches`, `trial_clip`). In an embedding panel, bins that weren't part of the fit are placed with `UMAP.transform` and their trail dots are drawn in magenta.
 
+### `sweep`: compare smoothing widths and bin sizes
+```
+python -m maze_umap sweep EMBEDDING [EMBEDDING ...] [--sigmas S ...] [--bins B ...] [--view VIEW ...] [--subsample K]
+```
+Fits the embedding at every combination of `--sigmas` (smoothing, in bins) and `--bins` (bin size, in ms) and puts them side by side, one page per view: a row of cells (up to 5 per row) when only one list has several values, a grid with bin sizes down the rows when both do. It also writes one page overlaying each cell's distribution of step distances (bin to next bin). Each cell's title gives its smoothing in ms too (bin size × sigma).
+
+```powershell
+# smoothing sweep at the default 100 ms bins
+python -m maze_umap sweep full --session 26 --sigmas 0 1 2 4 8
+
+# coloured several ways, one page each
+python -m maze_umap sweep full --session 26 --sigmas 0 1 2 4 8 --view session_time valuable_patch trial_type
+
+# bin-size sweep at the default sigma
+python -m maze_umap sweep full --session 26 --bins 50 100 200 400
+
+# 2D: every bin size against every sigma
+python -m maze_umap sweep full --session 26 --bins 50 100 200 --sigmas 1 2 4
+
+# each patch's embedding, one page per patch
+python -m maze_umap sweep "patch_{p}_all" --session 26 --sigmas 1 2 4 --view valuable_patch
+
+# small bins need subsampled fits
+python -m maze_umap sweep full --session 26 --bins 10 --sigmas 2 5 10 20 --subsample 10
+```
+Defaults: `--sigmas` is `sigma_bins` and `--bins` is `bin_ms` from `params.yaml`; `--view` is `session_time`. Pages go to `figures/<session>/sweeps/`, named by embedding, the values swept and the view, e.g. `full_b100_s0-1-2-4-8_session_time.html`. Each fit is cached on its own, so rerunning a sweep, or a wider one that includes the same settings, only fits what's new.
+
 ### `all`: the standard set
 ```powershell
 python -m maze_umap all                       # every session
@@ -224,6 +251,7 @@ Defaults for bin size, smoothing, UMAP parameters, the reward threshold, block l
 |---|---|
 | `figures/<session>/<embedding>/` | `<view>_<bin>ms.html`, `warp_by_<label>_<bin>ms.html` |
 | `figures/<session>/grids/` | side-by-side embeddings (`--grid`) |
+| `figures/<session>/sweeps/` | sigma / bin-size sweep pages and step-distance histograms |
 | `figures/<session>/jumps/<embedding>/` | `histogram`, `maze`, `by_<label>` (`.html` + `.csv`) |
 | `figures/<session>/pairs/` | distance matrices (`.npz`), heatmaps, comparisons, rank-disagreement `.csv` |
 | `figures/<session>/videos/` | `.mp4` videos and `--frame` stills |

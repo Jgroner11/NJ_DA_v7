@@ -18,7 +18,7 @@ import yaml
 from PIL import Image
 
 from ..config import params
-from ..plots.common import figure_path
+from ..plots.common import figure_path, fit_suffix
 from .panels import PANELS
 
 LAYOUTS = Path(__file__).parent / 'layouts'
@@ -109,7 +109,9 @@ def render(session, layout_name, start=None, duration=None, trials=None, frame_t
     if not len(bins):
         raise ValueError('the window holds no bins')
     window = f'trials_{trials[0]}-{trials[1]}' if trials else f'{times[bins[0]]:.0f}s_{times[bins[-1]] - times[bins[0]]:.0f}s'
-    name = f'{layout_name}{"_" + tag if tag else ""}_{window}{"_preview" if preview else ""}'
+    kw = embed_kwargs or {}
+    fit = fit_suffix(session.bin_ms, kw.get('sigma_bins'), kw.get('subsample'))
+    name = f'{layout_name}{"_" + tag if tag else ""}_{window}_{fit}{"_preview" if preview else ""}'
     path = figure_path(session, 'videos', name, suffix='.mp4')
     fps = 1000 / session.bin_ms / (2 if preview else 1)
     import imageio.v2 as imageio
