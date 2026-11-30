@@ -1,0 +1,6 @@
+# The maze and each patch's own embedding, coloured by valuable patch.
+panel: 360
+rows:
+  - [maze, {embedding: patch_1_all, view: valuable_patch}, {embedding: patch_2_all, view: valuable_patch}]
+  - [info, {embedding: patch_3_all, view: valuable_patch}, {embedding: patch_4_all, view: valuable_patch}]
+  - [{behaviour: 3}]

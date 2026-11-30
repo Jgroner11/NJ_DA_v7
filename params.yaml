@@ -1,0 +1,50 @@
+# Analysis settings. Every value here can be changed without touching code;
+# anything that changes a fitted embedding is part of its cache key, so a change
+# triggers a refit and nothing else does.
+
+bin_ms: 100            # default bin size; most commands take --bin to override
+sigma_bins: 2          # Gaussian smoothing width, in bins (kernel spans +-3 sigma)
+
+umap:
+  n_neighbors: 40
+  n_components: 3
+  min_dist: 0.1
+  metric: correlation
+min_bins_factor: 5     # a selection needs at least this many x n_neighbors bins
+
+behaviour:
+  reward_threshold_s: 0.0002   # a reward longer than this counts as rewarded
+  discovery_rewards: 3         # a block's patch is discovered after this many correct rewarded trials
+  block_length: 80             # the task switches block every this many trials (see labels.assign_blocks)
+  block_grid_tolerance: 5      # extra mismatched rewards allowed to keep a switch on that 80-trial grid
+
+tracking:
+  bodyparts: [headstage]       # fetched from DataJoint (VideoBodypartTrajectTrialRaw)
+  min_likelihood: 0.9          # frames below this are dropped before interpolation
+  port_threshold_px: 10        # a bin is "at" a port within this many pixels of its centre
+  decision_region_y: [260, 600]  # pixel rows bounding the decision region
+
+jumps:
+  threshold: 2                 # UMAP step distance counted as a jump
+
+pairs:
+  path_points: 100             # points each trial's path is resampled onto
+
+warp:
+  warp_bins: 100               # points each warped trial is resampled onto
+
+plot:
+  max_points: 150000           # most points drawn in one 3D scene (a fixed random subset beyond that)
+  marker_size: 1.5
+  underlay: '#D9D9D9'          # colour of unlabelled / excluded bins
+  camera: {x: 1.6, y: 1.6, z: 1.0}   # default plotly eye; per-embedding overrides below
+  cameras: {}
+
+video:
+  panel: 420                   # side of one panel, in pixels
+  trail_s: 12                  # seconds of trail behind the current bin
+  views: {}                    # per-embedding [azimuth, elevation] in degrees for the video projection
+  default_view: [45, 25]
+
+# One colour per port, port 1 first, in dark/light pairs (v5/v6 palette).
+port_colors: ['#CC4054', '#FF8C80', '#3373CC', '#8CBFFF', '#409959', '#A6CC8C', '#8C66B3', '#E699D9']

@@ -1,0 +1,5 @@
+# The three sessions this analysis uses, as DataJoint knows them.
+# subject_id  session  session_date  name
+108104  26  2026-05-17  NPC4_2026_05_17_17_10_50
+108104  27  2026-05-18  NPC4_2026_05_18_18_11_03
+108104  31  2026-05-25  NPC4_2026_05_25_15_42_57

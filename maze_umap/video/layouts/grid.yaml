@@ -1,0 +1,4 @@
+# The maze, the full embedding two ways, and the behaviour raster.
+rows:
+  - [maze, {embedding: full, view: plain}, {embedding: full, view: trial_type}]
+  - [info, {behaviour: 2}]

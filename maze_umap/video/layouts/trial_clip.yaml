@@ -1,0 +1,5 @@
+# The maze beside one embedding (--embedding, --view), with behaviour below; sized for slides.
+panel: 480
+rows:
+  - [maze, {embedding: $embedding, view: $view}]
+  - [{behaviour: 2}]
