@@ -12,6 +12,7 @@
     ports [--n-trials N]        a video of N trials in a row with each trial's start and end port
     sweep EMB [--sigmas] [--bins]  one embedding across smoothing widths / bin sizes, side by side
     all                         every figure above for the standard set (no videos)
+    viewer                      rebuild figures/viewer.html (every command that writes figures does it too)
 
 Every command takes --session (default: all sessions in sessions.txt) and --bin.
 """
@@ -354,6 +355,11 @@ STANDARD_EMBEDDINGS = ['full', 'correct_rewarded', 'patch_{p}_all', 'patch_{p}_p
                        'correct', 'incorrect', 'value_units']
 
 
+def cmd_viewer(args):
+    from .plots.viewer import build
+    build()
+
+
 def cmd_all(args):
     from .fetch import fetch, is_fetched
     for info in config.resolve_sessions(args.session):
@@ -366,7 +372,7 @@ def cmd_all(args):
     cmd_umap(argparse.Namespace(**base, embedding=['patch_{p}_all'], view=['valuable_patch', 'trial_type'],
                                 only=None, grid=True, skip_existing=True))
     cmd_jumps(argparse.Namespace(**base, embedding='full', by=['trial_type', 'graph_location'], threshold=None))
-    cmd_pairs(argparse.Namespace(**base, source='full', compare='maze', by='trial_type'))
+    cmd_pairs(argparse.Namespace(**base, source='full', compare='maze', by='trial_type', by_ports=False))
     cmd_warp(argparse.Namespace(**base, embedding='full', by='trial_type'))
     cmd_warp(argparse.Namespace(**base, embedding='patch_{p}_all', by='trial_type'))
     print(f'all done in {time.time() - t0:.0f} s')
@@ -471,5 +477,14 @@ def main(argv=None):
     p = common(sub.add_parser('all', help='the standard figures for every session (no videos)'))
     p.set_defaults(func=cmd_all)
 
+    p = sub.add_parser('viewer', help='rebuild figures/viewer.html: every figure, flip between sessions')
+    p.set_defaults(func=cmd_viewer)
+
     args = ap.parse_args(argv)
     args.func(args)
+    if args.command not in ('fetch', 'check', 'list', 'viewer'):    # keep the viewer's list of figures current
+        try:
+            from .plots.viewer import build
+            build()
+        except Exception as err:                                  # never fail a finished run over it
+            print(f'  viewer not updated: {err}')

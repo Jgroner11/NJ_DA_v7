@@ -264,6 +264,16 @@ Fetches anything missing, then makes:
 
 It skips UMAP figures that already exist. It makes no videos.
 
+### `viewer`: browse figures and flip between sessions
+```powershell
+python -m maze_umap viewer
+```
+Open `figures/viewer.html` in a browser. On the left is every figure kind, grouped by folder, with the sessions that have it. Pick one and it shows on the right: HTML figures stay interactive, PNGs show as images and MP4s play. The session buttons (or ← / →) switch to the same figure in another session; sessions without it are greyed out. ↑ / ↓ move to the next figure in the list, and the filter box narrows the list (`phase 10ms`, `videos`). The keys work when the viewer, not the figure, has focus: click the bar or the list first. The bar links the file itself and any `.csv` of the same name.
+
+It copies nothing: it's one page that points at the files where they are. The same figure in different sessions is the same path below `figures/<session>/`. In names with a time window, trial range or frame time (videos and stills), those parts are ignored, so each session's `jump_review` video counts as one figure, and moving between sessions keeps the video's time. When a session has several (e.g. stills at different times), a dropdown picks one.
+
+A page opened from disk can't list folders, so the viewer holds a list of the files. Every command that writes figures rebuilds it when it finishes; `viewer` rebuilds it on its own, e.g. after deleting figures.
+
 ## What you can pass
 
 ### Embeddings (`umap`, `jumps`, `pairs`, `warp`, `video --embedding`)
@@ -306,6 +316,7 @@ Defaults for bin size, smoothing, UMAP parameters, the reward threshold, block l
 | `figures/<session>/jumps/<embedding>/` | `histogram`, `maze`, `by_<label>`, `phase` (`.html` + `.csv`) |
 | `figures/<session>/pairs/` | distance matrices (`.npz`), heatmaps, comparisons, rank-disagreement `.csv` |
 | `figures/<session>/videos/` | `.mp4` videos and `--frame` stills |
+| `figures/viewer.html` | the figure viewer (`viewer`) |
 | `cache/raw/<session>/` | what `fetch` downloaded |
 | `cache/umap/`, `cache/counts/` | fitted UMAPs and spike counts (delete a file to force a refit / recount) |
 
