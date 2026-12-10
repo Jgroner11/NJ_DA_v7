@@ -1,0 +1,6 @@
+# Start/end port, three ways each: the maze with ports marked beside the port table,
+# behaviour below. Made by `python -m maze_umap ports` for one trial and its neighbours.
+panel: 480
+rows:
+  - [maze_ports, port_info]
+  - [{behaviour: 2}]

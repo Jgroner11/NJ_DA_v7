@@ -108,6 +108,8 @@ python -m maze_umap jumps EMBEDDING [--by LABEL ...] [--threshold T]
 ```
 Measures the UMAP distance from each bin to the next (only between neighbouring bins that are both in the embedding). Writes a histogram, a map of the big jumps at head position on the maze, and jump counts, jumps per trial and jumps per second for each value of every `--by` label (figure + CSV).
 
+It also writes `phase_<bin>ms` (figure + CSV): the jump rate (jumps per second) through the trial. Top row: start → reward warped onto 0–1 (each trial's wait before the reward stretched to fit), then the seconds after the reward unwarped, since every trial ends a fixed ~2.1 s after it. Bottom row, as a check on the warp: unwarped seconds since the trial's start, and seconds relative to the reward. Each panel shows all trials and the trials with a short / long wait before the reward (split at the median). The rate in a bin is jumps divided by the time spent in it over all trials, so long trials don't count more just because their warped bins last longer; bins with under 5 s of data are left empty.
+
 ```powershell
 python -m maze_umap jumps full --session 26                                  # by trial type (default)
 python -m maze_umap jumps full --session 26 --by trial_type graph_location   # graph_location: drawn on the maze
@@ -117,9 +119,31 @@ python -m maze_umap jumps full --session 26 --bin 10 --subsample 10 --threshold 
 ```
 Default threshold: `jumps.threshold` in `params.yaml` (2).
 
+### `jump-raster`: every jump through every trial
+```
+python -m maze_umap jump-raster EMBEDDING [--bins B ...] [--sigmas S ...] [--threshold T] [--subsample K]
+```
+One interactive page per bin size (default 10 ms and 100 ms). On each, every jump is a dot: x is warped time in the trial, y is the trial, and the colour is the jump's distance.
+
+Time is warped in two parts so that every trial's reward lands at the same place. First, r̄ is the mean over trials of each trial's reward time as a fraction of its length (about 0.70 in session 26). Then each trial's start → reward is stretched onto 0 → r̄, and its reward → end onto r̄ → 1. A dotted line marks r̄. Grey bars underneath (right axis) are a histogram of the jumps over warped time: 20 bins split between before and after the reward in proportion, so none straddles r̄. They're recounted as the slider moves. Each block's rows sit on a pale band in the colour of its rewarded patch (`block_patch`; same patch colours as everywhere else). A dark horizontal line in each block sits just above its **first exploration trial**: the first trial after the block's first rewarded correct trial that ends outside the block's rewarded patch (a return to the previous block's patch counts). Blocks with no rewarded correct trial, or no exploration after it, have no line. Trials whose reward isn't strictly inside them can't be warped and are left out (the command prints how many). The jumps come from one UMAP fit, smoothed by `sigma_bins` in `params.yaml` (2 bins). That's the same fit the `jump_review` videos are drawn from, so a jump you click is a jump in the video's UMAP panel. Give `--sigmas` several widths (e.g. `--sigmas 0 0.5 1 2`) to get a **sigma** slider back, one UMAP fit per stop. Switching it keeps the number of jumps shown, since distances are on a different scale at each sigma. The **threshold** slider above the plot sets the jump threshold; the readout over its thumb gives the threshold, the number of jumps and jumps per trial. It is logarithmic and runs from the 95th percentile of that embedding's in-trial step distances to the largest. Distances at different bin sizes are not on the same scale, so the 100 ms page at sigma 2 starts at `jumps.threshold`, and every other bin size and sigma starts where it gives the same number of jumps.
+
+```powershell
+python -m maze_umap jump-raster full --session 26
+python -m maze_umap jump-raster full --session 26 --bins 10 50 100
+```
+Every bin size × sigma is a UMAP fit (cached after the first run); 10 ms fits are slow without `--subsample`. Output: `figures/<session>/jumps/<embedding>/raster_10ms.html` and `raster_100ms.html` (needs internet: it loads plotly from the web).
+
+**Click a jump to watch it.** The page fills the window: the raster (with its slider) on the left, and the video on the right. Drag the divider between them to resize. If the session has a `jump_review` video at that bin size, clicking a dot draws it much bigger and stops the video on the first frame that shows the jump. Marks are drawn over the video: in the UMAP panel, an open black equilateral triangle on the point before the jump, a corner pointing at the point after, which gets an open black circle. In the maze panel, only the after point gets a circle, black with a white outline. While the video plays (or you scrub it), every jump is marked the same way as the video reaches it, and stays marked for as long as it's in the UMAP trail (2 s at 10 ms). It's drawn bigger on the raster at the same time. A point outside its panel isn't drawn in the video, so its mark sits at the panel edge. **play from 3 s before** replays the lead-in (`VIDEO_LEAD_S` in `plots/analyses.py`). The line under the player gives the trial, the jump's session time and its distance, and the video's own info panel shows the same clock. The page finds the longest whole-window video for its embedding and bin size, fitted at the default sigma with no subsample (`jump_review_<embedding>_<start>s_<length>s_<bin>ms[_<fps>fps].mp4`). It links it by relative path, so keep `figures/<session>/` together. To link a particular video instead, such as a short test clip, pass `--video <file name>` with a single `--bins`. Clicking a jump the clip doesn't cover says so rather than seeking. Make the video first and then run `jump-raster`, which prints which video it linked, or the command to make one:
+
+```powershell
+python -m maze_umap video jump_review --session 26 --embedding full --bin 10 --start 0 --duration 5014 --fps 25
+python -m maze_umap jump-raster full --session 26 --bins 10
+```
+The video's UMAP panel is the default-sigma fit (2 bins), the same fit the page uses by default. If you add other sigmas with `--sigmas`, their jumps still stop at the right moment but may not look like jumps in that panel.
+
 ### `pairs`: trajectory pairs
 ```
-python -m maze_umap pairs SOURCE [--compare SOURCE] [--by LABEL]
+python -m maze_umap pairs SOURCE [--compare SOURCE] [--by LABEL] [--by-ports]
 ```
 Resamples every trial's path by distance travelled (`pairs.path_points`, 100 points), computes the trial-by-trial distance matrix, and draws it sorted by a trial label. A source is an embedding name or `maze` (head position in pixels). With `--compare`, it also plots the two sources' distances against each other (Spearman rho) and writes the pairs whose closeness ranks disagree most to a CSV.
 
@@ -129,7 +153,10 @@ python -m maze_umap pairs full --compare maze --session 26
 python -m maze_umap pairs maze --session 26 --by valuable_patch
 python -m maze_umap pairs patch_3_all --compare maze --session 26 --by trial_type
 python -m maze_umap pairs correct_rewarded --compare full --session 31
+python -m maze_umap pairs full --session 26 --by-ports
 ```
+
+`--by-ports` sorts every pair of trials into four groups by port: **same start only**, **same end only**, **same route** (same start and end) and **neither**. A trial's end port is its labelled port, and its start port is the previous trial's port; trials with no previous trial are left out. It draws one box of pair distances per group (`<source>_by_ports_<suffix>.html`), writes every pair with its ports, distance and group to a `.csv`, and prints the count, mean and median per group. With `--compare`, each source gets its own box plot. Pairs aren't independent (every trial is in hundreds of them), so this is a description, not a test.
 
 ### `warp`: time-warped mean trajectories
 ```
@@ -145,9 +172,11 @@ python -m maze_umap warp "patch_{p}_all" --session 26 --by trial_type
 
 ### `video`: videos
 ```
-python -m maze_umap video LAYOUT [--trials A-B | --start S --duration D | --frame T] [--embedding E] [--view V] [--preview]
+python -m maze_umap video LAYOUT [--trials A-B | --start S --duration D | --frame T] [--embedding E] [--view V] [--preview] [--fps F]
 ```
 Renders one frame per bin from a layout of panels (maze with trail, embeddings with trail, info text, behaviour raster). Choose the stretch of session by trial range, by time window in session seconds (default duration 60 s), or write a single still with `--frame`.
+
+Videos always play in real time: one frame per bin is 10 fps at 100 ms bins and 100 fps at 10 ms bins. `--fps F` draws a frame only every k-th bin (k = bins per second / F, rounded) so the video runs at about F fps and is k times quicker to render and smaller. The trails are still drawn from every bin, so nothing between frames is lost. The file name gets `_<fps>fps`. Use it for 10 ms videos: `--fps 25` takes a quarter of the frames.
 
 ```powershell
 # a trial range
@@ -159,6 +188,9 @@ python -m maze_umap video grid --session 26 --start 4731 --duration 60
 # a fast low-res check (half size, every other frame)
 python -m maze_umap video grid --session 26 --trials 40-45 --preview
 
+# a 10 ms video at 25 fps instead of 100 (every 4th bin), for checking jumps
+python -m maze_umap video jump_review --session 26 --embedding full --bin 10 --start 0 --duration 5014 --fps 25
+
 # one PNG still, to check a layout
 python -m maze_umap video grid --session 26 --frame 4750
 
@@ -169,7 +201,26 @@ python -m maze_umap video trial_clip --session 26 --trials 40-55 --embedding ful
 # the four patch embeddings at once
 python -m maze_umap video patches --session 26 --trials 100-130
 ```
-Layouts live in `maze_umap/video/layouts/` (`grid`, `patches`, `trial_clip`). In an embedding panel, bins that weren't part of the fit are placed with `UMAP.transform` and their trail dots are drawn in magenta.
+Layouts live in `maze_umap/video/layouts/` (`grid`, `patches`, `trial_clip`, `port_check`, `jump_review`: three rows: the maze, enlarged, beside the info panel; one grey embedding on its own, large; a short behaviour strip). A layout can size any panel in units of `panel` px, e.g. `{panel: maze, w: 1.3, h: 1.1}` or `{embedding: full, w: 2.4, h: 1.6}`. In an embedding panel, bins that weren't part of the fit are placed with `UMAP.transform` and their trail dots are drawn in magenta. The trail is `video.trail_s` (12 s) long. Embedding panels can be given a shorter one per bin size with `video.embedding_trail_s`; it's 2 s at 10 ms, where 12 s is too cluttered.
+
+### `ports`: where each trial starts and ends
+```
+python -m maze_umap ports [--n-trials N] [--seed S | --first-trial K] [--preview]
+```
+**A trial's end port is its labelled port** (`trials.port`, from `Reward.port_number`). **Its start port is the previous trial's port.** Neither needs its own column.
+
+Renders one continuous `port_check` video of `--n-trials` trials in a row, starting at a random trial (`--seed`) or at `--first-trial`. Each frame shows the maze with the ports marked, a table of the current trial and its neighbours (start and end port), and the behaviour raster. Between trials the info panel shows `trial -` and the length of the gap.
+
+```powershell
+# 10 trials in a row from a random start, quick low-res video
+python -m maze_umap ports --session 26 --n-trials 10 --preview
+
+# a different random start
+python -m maze_umap ports --session 26 --n-trials 5 --seed 3
+
+# a chosen start: trials 40-59
+python -m maze_umap ports --session 26 --n-trials 20 --first-trial 40
+```
 
 ### `sweep`: compare smoothing widths and bin sizes
 ```
@@ -252,7 +303,7 @@ Defaults for bin size, smoothing, UMAP parameters, the reward threshold, block l
 | `figures/<session>/<embedding>/` | `<view>_<bin>ms.html`, `warp_by_<label>_<bin>ms.html` |
 | `figures/<session>/grids/` | side-by-side embeddings (`--grid`) |
 | `figures/<session>/sweeps/` | sigma / bin-size sweep pages and step-distance histograms |
-| `figures/<session>/jumps/<embedding>/` | `histogram`, `maze`, `by_<label>` (`.html` + `.csv`) |
+| `figures/<session>/jumps/<embedding>/` | `histogram`, `maze`, `by_<label>`, `phase` (`.html` + `.csv`) |
 | `figures/<session>/pairs/` | distance matrices (`.npz`), heatmaps, comparisons, rank-disagreement `.csv` |
 | `figures/<session>/videos/` | `.mp4` videos and `--frame` stills |
 | `cache/raw/<session>/` | what `fetch` downloaded |
@@ -265,7 +316,7 @@ Defaults for bin size, smoothing, UMAP parameters, the reward threshold, block l
 | an embedding | one line in `EMBEDDINGS` in `maze_umap/embeddings.py` |
 | a view | one line in `VIEWS` in `maze_umap/views.py` |
 | a video layout | a `.yaml` file in `maze_umap/video/layouts/` |
-| a camera angle | `plot.cameras` (figures) or `video.views` (videos) in `params.yaml` |
+| a camera angle | `plot.cameras` (figures) or `video.views` (videos, keyed `<embedding>_<bin>ms` or `<embedding>`) in `params.yaml` |
 
 ## Data notes
 - **Blocks:** DataJoint stores each session's cycle of rewarded pairs but not which trials belong to each block, so the switches are placed from the rewards (`assign_blocks` in `labels.py`). This reproduces the recorded blocks of all three sessions exactly, and every trial label matches v6's.

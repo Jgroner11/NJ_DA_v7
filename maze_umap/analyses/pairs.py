@@ -63,3 +63,25 @@ def rank_disagreement(trials, D_a, D_b, top=50):
                        'rank_a': ra, 'rank_b': rb, 'rank_difference': ra - rb})
     order = df.rank_difference.abs().sort_values(ascending=False).index
     return df.loc[order].head(top).reset_index(drop=True)
+
+
+CATEGORIES = ['same start only', 'same end only', 'same route', 'neither']
+
+
+def port_categories(session, trials, D):
+    """Every pair of trials (i < j) with its distance and one of CATEGORIES.
+
+    A trial's end port is its labelled port; its start port is the previous
+    trial's port. Trials without a previous trial (trial 1, or after a gap in
+    the numbering) have no start port and are left out.
+    """
+    port = session.trials.set_index('trial').port
+    end = port.reindex(trials).to_numpy()
+    start = port.reindex(trials - 1).to_numpy()
+    ok = ~np.isnan(start) & ~np.isnan(end)
+    t, s, e, D = trials[ok], start[ok].astype(int), end[ok].astype(int), D[np.ix_(ok, ok)]
+    i, j = np.triu_indices(len(t), 1)
+    same_s, same_e = s[i] == s[j], e[i] == e[j]
+    category = np.select([same_s & ~same_e, same_e & ~same_s, same_s & same_e], CATEGORIES[:3], CATEGORIES[3])
+    return pd.DataFrame({'trial_1': t[i], 'trial_2': t[j], 'start_1': s[i], 'start_2': s[j],
+                         'end_1': e[i], 'end_2': e[j], 'distance': D[i, j], 'category': category})

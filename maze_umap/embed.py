@@ -78,6 +78,8 @@ def embed(session, name, sigma_bins=None, subsample=None, log=print, **umap_over
     spec = resolve(name)
     p = params()
     sigma = p['sigma_bins'] if sigma_bins is None else sigma_bins
+    if float(sigma).is_integer():
+        sigma = int(sigma)                  # 2, not 2.0: the cache key is built from it
     umap_params = {**p['umap'], **umap_overrides}
     b = session.bins
     mask = b.eval(spec.bins).to_numpy(bool) if spec.bins else np.ones(len(b), bool)

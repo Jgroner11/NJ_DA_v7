@@ -43,7 +43,10 @@ plot:
 video:
   panel: 420                   # side of one panel, in pixels
   trail_s: 12                  # seconds of trail behind the current bin
-  views: {}                    # per-embedding [azimuth, elevation] in degrees for the video projection
+  embedding_trail_s: {10: 2}   # per bin size: a shorter trail in the embedding panels (10 ms moves fast); others use trail_s
+  views:                       # [azimuth, elevation] in degrees for the video projection, per '<embedding>_<bin>ms' or '<embedding>'
+    full_100ms: [135, 50]      # main cloud fills the panel; the small separate island sits just above it
+    full_10ms: [135, 25]
   default_view: [45, 25]
 
 # One colour per port, port 1 first, in dark/light pairs (v5/v6 palette).

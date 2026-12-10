@@ -1,0 +1,7 @@
+# For checking jumps from the jump raster, in three rows: the maze (a bit enlarged) and the
+# info panel; one embedding (--embedding; grey unless --view is given) on its own, large;
+# a short behaviour strip. Sizes are in units of `panel` px; every row is 2.4 units wide.
+rows:
+  - [{panel: maze, w: 1.3, h: 1.1}, {panel: info, w: 1.1, h: 1.1}]
+  - [{embedding: $embedding, view: $view, w: 2.4, h: 1.6}]
+  - [{behaviour: 3, w: 2.4, height: 0.55}]

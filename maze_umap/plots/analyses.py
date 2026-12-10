@@ -52,6 +52,44 @@ def jump_bars(summary, label, threshold, title):
     return fig
 
 
+def jump_phase(rates, threshold, title):
+    """jumps.rate_by_phase's table: jump rate through the trial, warped (top) and unwarped (bottom)."""
+    fig = make_subplots(rows=2, cols=2, column_widths=[0.68, 0.32], shared_yaxes='all',
+                        horizontal_spacing=0.04, vertical_spacing=0.16,
+                        subplot_titles=["start → reward, warped: each trial's wait stretched to 0–1",
+                                        'after reward (s), unwarped',
+                                        'since trial start (s), unwarped',
+                                        'relative to reward (s), unwarped'])
+    colours = ['#333333', '#2E86AB', '#E07A1F']
+    where = {'warped': (1, 1), 'post': (1, 2), 'start': (2, 1), 'reward': (2, 2)}
+    for k, group in enumerate(rates.group.unique()):
+        c = colours[k % len(colours)]
+        for part, (row, col) in where.items():
+            r = rates[(rates.part == part) & (rates.group == group)]
+            n = int(r.trials.iloc[0]) if len(r) else 0
+            if group == rates.group.iloc[0]:            # a Poisson band for all trials only
+                fig.add_trace(go.Scatter(x=np.r_[r.x, r.x[::-1]],
+                                         y=np.r_[r.jumps_per_second + r.stderr, (r.jumps_per_second - r.stderr)[::-1]],
+                                         fill='toself', fillcolor='rgba(51,51,51,0.12)', line=dict(width=0),
+                                         hoverinfo='skip', showlegend=False), row=row, col=col)
+            fig.add_trace(go.Scatter(
+                x=r.x, y=r.jumps_per_second, mode='lines+markers', line=dict(color=c, width=2), marker=dict(size=4),
+                name=f'{group} ({n} trials)', legendgroup=group, showlegend=part == 'warped',
+                customdata=np.c_[r.lo, r.hi, r.jumps, r.seconds],
+                hovertemplate='%{customdata[0]:.2f}–%{customdata[1]:.2f}: %{y:.3f} jumps/s<br>'
+                              '%{customdata[2]} jumps in %{customdata[3]:.0f} s<extra>' + group + '</extra>'),
+                row=row, col=col)
+    fig.add_vline(x=0, line_dash='dot', line_color='#D62728', row=2, col=2)
+    fig.update_xaxes(title_text='phase (0 = trial start, 1 = reward)', range=[0, 1], row=1, col=1)
+    fig.update_xaxes(title_text='seconds after reward', row=1, col=2)
+    fig.update_xaxes(title_text='seconds since trial start', row=2, col=1)
+    fig.update_xaxes(title_text='seconds from reward (red: reward)', row=2, col=2)
+    fig.update_yaxes(title_text='jumps per second', col=1)
+    fig.update_layout(title=f'{title} · jump rate (distance >= {threshold}) through the trial', height=850,
+                      legend=dict(orientation='h', y=-0.08))
+    return fig
+
+
 def graph_jump_map(session, summary, title):
     """Jumps per NaviGraph location, drawn at each location's median head position."""
     b = session.bins[(session.bins.graph_location != '') & session.bins.head_x.notna()]
@@ -113,6 +151,19 @@ def pair_scatter(D_a, D_b, name_a, name_b, title):
     return fig, rho
 
 
+def pair_categories_box(pairs_df, categories, title, ylabel='trajectory distance'):
+    """One box per category of trial pair (analyses.pairs.port_categories), the
+    pair count under each, no outlier points (there are tens of thousands)."""
+    fig = go.Figure()
+    for c in categories:
+        d = pairs_df.distance[pairs_df.category == c].to_numpy()
+        fig.add_trace(go.Box(y=d, name=f'{c}<br>{len(d):,} pairs', boxpoints=False, marker_color='#555',
+                             line_width=1.5, fillcolor='rgba(85,85,85,0.15)', showlegend=False))
+    fig.update_layout(title=title, yaxis_title=ylabel, width=800, height=600, plot_bgcolor='white',
+                      yaxis=dict(rangemode='tozero', gridcolor='#EEE'))
+    return fig
+
+
 # ── warp ──
 def warp_figure(emb, means, label, pre_bins, title):
     fig = go.Figure(traces(emb, 'session_time', legend=False))
@@ -130,3 +181,388 @@ def warp_figure(emb, means, label, pre_bins, title):
     fig.update_layout(title=f'{title} · mean warped trajectory by {label} (diamond = reward)',
                       scene=_scene(emb.name), margin=dict(l=0, r=0, t=50, b=0))
     return fig
+
+
+# ── jump raster ──
+# Inferno without its palest end (which vanishes on white), reversed: the bigger the jump, the darker
+DOT_SCALE = [[0.0, '#F0C020'], [0.2, '#FE9F6D'], [0.4, '#DE4968'], [0.6, '#8C2981'], [0.8, '#3B0F70'], [1.0, '#000004']]
+HIST_BINS = 20                 # histogram bins across the warped trial (few: the jumps are sparse)
+BLOCK_WASH = 0.75              # how far each block's patch colour is washed towards white behind the dots
+VIDEO_LEAD_S = 3.0             # the "play from ... before" button replays this many seconds of lead-in
+
+
+def _frame_px(j):
+    """Flat list, 8 per jump: e0x e0y e1x e1y m0x m0y m1x m1y rounded to whole pixels, -1
+    where a point isn't drawn (or [] when the jumps carry no frame positions)."""
+    cols = ['e0x', 'e0y', 'e1x', 'e1y', 'm0x', 'm0y', 'm1x', 'm1y']
+    if not all(c in j for c in cols):
+        return []
+    a = j[cols].to_numpy(float)
+    return np.where(np.isfinite(a), np.round(a), -1).astype(int).ravel().tolist()
+
+
+def jump_raster_page(panel, title):
+    """One HTML page for one bin size: a raster of jumps (x: two-part warped time in trial,
+    y: trial), a dotted line where every trial's reward lands (r_bar), a histogram of the
+    jumps over warped time underneath (right axis), and two sliders that work in the browser:
+
+        sigma      discrete: which smoothing's embedding the jumps come from
+        threshold  logarithmic: the smallest step distance that counts as a jump
+
+    Switching sigma keeps the number of jumps shown (the threshold moves to the distance
+    that gives the same count), since distances are on a different scale at each sigma.
+    The histogram has HIST_BINS bins, split between before and after the reward in
+    proportion, so none straddles r_bar.
+
+    panel: dict with name, r_bar, n_trials, trial_range (first, last), start (index of the
+    sigma shown first), blocks (optional: block_bands' dicts; each block's rows get a
+    background band in its rewarded patch's colour, and a horizontal line just above its
+    first exploration trial when it has one), video (optional: src (path relative to the page),
+    name, start / length (s), fps, bin_s, size (frame px), sigma; or missing: the command that
+    makes it) and sigmas: a list of dicts with label, jumps (trial, x, distance, time, and with
+    a video e0x e0y e1x e1y / m0x m0y m1x m1y: where the jump's two bins land in a frame, in the
+    embedding and maze panels; already >= lo), lo / hi (threshold slider range), default
+    (starting threshold), note.
+
+    The page fills the window: the raster on the left, the video, sliders and notes on the
+    right, with a draggable divider. Clicking a jump rings it, seeks the video to the first
+    frame that shows both of its bins and pauses there, and marks the two bins (before: open
+    circle, after: filled, joined by a line) over the video. "play from VIDEO_LEAD_S before"
+    replays the lead-in; playing clears the marks. Two icon buttons (and the arrow keys) skip
+    the video 5 s back / forward. trial_types (optional: names {code: name}, of {trial: code})
+    adds a dropdown of checkboxes above the raster that keeps only the jumps in trials of the
+    ticked types.
+    """
+    import json
+    from plotly.offline import get_plotlyjs_version
+
+    r_bar, div = panel['r_bar'], 'raster'
+    n_pre = min(max(1, round(HIST_BINS * r_bar)), HIST_BINS - 1)
+    edges = np.r_[np.linspace(0, r_bar, n_pre + 1), np.linspace(r_bar, 1, HIST_BINS - n_pre + 1)[1:]]
+    sig = []
+    for v in panel['sigmas']:
+        j = v['jumps']
+        sig.append(dict(label=v['label'], note=v['note'], lo=v['lo'], hi=v['hi'], default=v['default'],
+                        cmax=float(np.percentile(j.distance, 99.5)) if len(j) else v['hi'],
+                        x=j.x.round(4).tolist(), y=j.trial.tolist(), d=j.distance.round(3).tolist(),
+                        t=j.time.round(3).tolist(), g=_frame_px(j)))
+    start = sig[panel['start']]
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=(edges[:-1] + edges[1:]) / 2, y=np.zeros(len(edges) - 1), width=np.diff(edges), yaxis='y2',
+        name='jumps per bin', marker=dict(color='rgba(120,120,120,0.28)', line=dict(width=0)),
+        customdata=np.c_[edges[:-1], edges[1:]],
+        hovertemplate='%{customdata[0]:.3f}-%{customdata[1]:.3f}: %{y} jumps<extra></extra>'))
+    fig.add_trace(go.Scattergl(
+        x=[], y=[], mode='markers', name='jump',
+        marker=dict(size=6, color=[], colorscale=DOT_SCALE, cmin=start['lo'], cmax=start['cmax'],
+                    colorbar=dict(title='distance', thickness=12, x=1.07)),
+        hovertemplate='trial %{y}<br>warped time %{x:.3f}<br>distance %{marker.color:.3f}'
+                      '<br>session time %{customdata:.2f} s<extra></extra>'))
+    fig.add_trace(go.Scatter(                              # the clicked / playing jumps, drawn again much bigger
+        x=[], y=[], mode='markers', name='highlighted', showlegend=False, hoverinfo='skip',
+        marker=dict(size=18, color=[], colorscale=DOT_SCALE, cmin=start['lo'], cmax=start['cmax'],
+                    showscale=False, line=dict(width=0))))
+    fig.add_vline(x=r_bar, line_dash='dot', line_width=2, line_color='#1F9E89',
+                  annotation_text=f'reward ({r_bar:.3f})', annotation_position='top')
+    from ..labels import PATCH_COLOURS, _tint
+    for b in panel.get('blocks', []):                     # each block's rows washed in its rewarded patch's colour
+        fig.add_hrect(y0=b['y0'], y1=b['y1'], layer='below', line_width=0,
+                      fillcolor=_tint(PATCH_COLOURS[b['patch'] - 1], BLOCK_WASH))
+        if b.get('explore') is not None:                  # just above the first exploration after the first rewarded correct trial
+            fig.add_hline(y=b['explore'] - 0.5, line_width=1.5, line_color='#52514e',
+                          annotation_text=f"first exploration (trial {b['explore']})",
+                          annotation_position='top right', annotation_font_size=11)
+    fig.update_xaxes(title=f'warped time in trial (0 = start, {r_bar:.3f} = reward, 1 = end)',
+                     range=[-0.01, 1.01], showgrid=True, gridcolor='#EEE')
+    first, last = panel['trial_range']                     # fixed, so filtering never rescales it
+    fig.update_yaxes(title='trial', range=[last + 2, first - 2], autorange=False, showgrid=False)
+    fig.update_layout(title=panel['name'], margin=dict(t=50, r=20, b=50), bargap=0,
+                      legend=dict(orientation='h', y=1.02, x=0.6), plot_bgcolor='white',
+                      yaxis2=dict(title='jumps per bin (grey bars)', overlaying='y', side='right',
+                                  rangemode='tozero', showgrid=False))
+    video = panel.get('video') or {}
+    tt = panel.get('trial_types') or {}
+    data = dict(sigmas=sig, start=panel['start'], n=panel['n_trials'], edges=edges.round(6).tolist(),
+                video=video, lead=VIDEO_LEAD_S, ttype=tt.get('of', {}))
+    ticks = ''.join(f'<option value="{k}"></option>' for k in range(len(sig)))
+    types = ''.join(f'<label><input type="checkbox" value="{k}" checked> {name}</label>'
+                    for k, name in (tt.get('names') or {}).items())
+    filt = (f'<div class="ctl"><label>trial types</label><details class="dd" id="{div}_tt"><summary id="{div}_ts">all</summary>'
+            f'<div class="menu"><div class="mbar"><button data-all="1">all</button><button data-all="0">none</button></div>'
+            f'{types}</div></details></div>') if types else ''
+    # YouTube-style circular-arrow skip icons with the 5 inside
+    def skip_icon(back):
+        arc = 'M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z'
+        flip = '' if back else ' transform="matrix(-1 0 0 1 24 0)"'
+        return (f'<svg viewBox="0 0 24 24" width="22" height="22"><path d="{arc}"{flip}/>'
+                f'<text x="12" y="16.2" text-anchor="middle" font-size="7.5" font-weight="bold">5</text></svg>')
+    if video.get('src'):
+        media = (f'<div class="player"><video id="{div}_v" controls preload="metadata" src="{video["src"]}"></video>'
+                 f'<svg id="{div}_o" viewBox="0 0 {video["size"][0]} {video["size"][1]}" preserveAspectRatio="none"></svg></div>'
+                 f'<div class="vbar"><button class="skip" id="{div}_back" title="back 5 s (left arrow)">{skip_icon(True)}</button>'
+                 f'<button class="skip" id="{div}_fwd" title="forward 5 s (right arrow)">{skip_icon(False)}</button>'
+                 f'<button id="{div}_lead" disabled>play from {VIDEO_LEAD_S:g} s before</button>'
+                 f'<span class="vinfo" id="{div}_vi">Click a jump to stop the video on it, or play: every jump is marked as '
+                 f'the video reaches it (UMAP: triangle before, circle after; maze: circle after).</span></div>')
+        about = ''
+    elif video.get('missing'):
+        media = ''
+        about = (f'<p class="note">No session video for this page yet, so clicks play nothing. Make it with:</p>'
+                 f'<pre>{video["missing"]}</pre><p class="note">then run jump-raster again.</p>')
+    else:
+        media = about = ''
+
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>{title}</title>
+<script src="https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"></script>
+<style>
+  html, body {{ height: 100%; margin: 0; }}
+  body {{ font-family: Arial, sans-serif; color: #222; background: #fff; display: flex; flex-direction: column; }}
+  h2 {{ font-size: 18px; margin: 10px 16px 4px; }}
+  .wrap {{ flex: 1; display: flex; min-height: 0; padding: 0 8px 8px 8px; }}
+  .main {{ flex: 0 0 55%; min-width: 200px; display: flex; flex-direction: column; }}
+  .plotbox {{ flex: 1; min-height: 0; }}
+  .plotbox > div, .plotbox .plotly-graph-div {{ height: 100% !important; }}
+  .divider {{ flex: 0 0 8px; cursor: col-resize; background: linear-gradient(90deg, #fff 3px, #ccc 3px, #ccc 5px, #fff 5px); }}
+  .side {{ flex: 1; min-width: 200px; overflow: hidden; padding-left: 8px; }}
+  .side {{ display: flex; flex-direction: column; }}
+  .player {{ position: relative; align-self: center; flex: none; }}
+  .player video {{ display: block; width: 100%; height: 100%; background: #000; }}
+  .player svg {{ position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }}
+  .vbar {{ display: flex; gap: 10px; align-items: center; margin: 6px 0; font-size: 14px; }}
+  .vbar button {{ white-space: nowrap; }}
+  .ctl {{ display: flex; gap: 10px; align-items: flex-end; font-size: 14px; margin: 4px 60px 0 16px; }}
+  .ctl label {{ width: 70px; flex: none; padding-bottom: 2px; }}
+  .ctl span {{ flex: 0 1 auto; }}
+  .slider {{ flex: 1; min-width: 120px; position: relative; padding-top: 18px; }}
+  .slider input {{ width: 100%; margin: 0; }}
+  .bubble {{ position: absolute; top: 0; white-space: nowrap; font-size: 12px; color: #333; transform: translateX(-50%); }}
+  .note {{ color: #666; font-size: 13px; margin: 6px 0 0; }}
+  pre {{ white-space: pre-wrap; font-size: 12px; background: #f4f4f4; padding: 6px; }}
+  .skip {{ border: none; background: none; padding: 2px; cursor: pointer; border-radius: 50%; line-height: 0; }}
+  .skip:hover {{ background: #eee; }}
+  .skip svg {{ fill: #222; }}
+  .dd {{ position: relative; font-size: 14px; }}
+  .dd summary {{ cursor: pointer; border: 1px solid #bbb; border-radius: 4px; padding: 2px 8px; min-width: 220px; list-style: none; }}
+  .dd summary::after {{ content: " \\25BE"; float: right; color: #666; }}
+  .dd .menu {{ position: absolute; z-index: 10; background: #fff; border: 1px solid #bbb; border-radius: 4px; padding: 6px 10px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.15); white-space: nowrap; }}
+  .dd .menu label {{ display: block; width: auto; padding: 2px 0; cursor: pointer; }}
+  .dd .mbar {{ display: flex; gap: 6px; margin-bottom: 4px; }}
+</style></head>
+<body><h2>{title}</h2>
+<div class="wrap"><div class="main" id="{div}_main">
+<div class="ctl"{"" if len(sig) > 1 else ' style="display: none"'}><label>sigma</label><div class="slider"><input type="range" id="{div}_k" min="0" max="{len(sig) - 1}" step="1" list="{div}_ticks"></div>
+  <datalist id="{div}_ticks">{ticks}</datalist><span id="{div}_kl"></span></div>
+<div class="ctl"><label>threshold</label><div class="slider"><span class="bubble" id="{div}_l"></span><input type="range" id="{div}_s" min="0" max="400" step="1"></div></div>
+{filt}
+<div class="plotbox">
+{fig.to_html(full_html=False, include_plotlyjs=False, div_id=div, default_height='100%', config=dict(responsive=True))}
+</div></div><div class="divider" id="{div}_div" title="drag to resize"></div><div class="side">
+{media}
+{about}
+</div></div>
+<script>
+(function () {{
+  const D = {json.dumps(data)}, id = "{div}";
+  const ks = document.getElementById(id + "_k"), kl = document.getElementById(id + "_kl");
+  const s = document.getElementById(id + "_s"), l = document.getElementById(id + "_l");
+  const desc = D.sigmas.map(S => Float64Array.from(S.d).sort().reverse());   // distances, largest first
+  let k = D.start, shown = 0, cur = {{x: [], y: [], d: [], t: [], i: []}}, shownKey = null;
+  const S = () => D.sigmas[k];
+  const thr = v => S().lo * Math.pow(S().hi / S().lo, v / 400);
+  const pos = t => Math.round(400 * Math.log(t / S().lo) / Math.log(S().hi / S().lo));
+
+  // ── the trial-type filter: only jumps in trials of the ticked types are drawn ──
+  const ttBox = document.getElementById(id + "_tt"), ttSum = document.getElementById(id + "_ts");
+  const ttInputs = ttBox ? [...ttBox.querySelectorAll("input")] : [];
+  let types = null;                                      // null: every type
+  function readTypes() {{
+    const on = ttInputs.filter(c => c.checked);
+    types = on.length === ttInputs.length ? null : new Set(on.map(c => +c.value));
+    if (ttSum) ttSum.textContent = !types ? "all" : !on.length ? "none" :
+      on.length <= 2 ? on.map(c => c.parentElement.textContent.trim()).join(", ") : on.length + " of " + ttInputs.length + " types";
+  }}
+  const keep = trial => !types || types.has(D.ttype[trial]);
+  if (ttBox) {{
+    ttBox.addEventListener("change", () => {{ readTypes(); draw(thr(+s.value)); }});
+    ttBox.querySelectorAll("button").forEach(b => b.addEventListener("click", e => {{
+      e.preventDefault(); ttInputs.forEach(c => c.checked = b.dataset.all === "1"); readTypes(); draw(thr(+s.value));
+    }}));
+    document.addEventListener("click", e => {{ if (!ttBox.contains(e.target)) ttBox.open = false; }});
+  }}
+
+  function draw(t) {{
+    const P = S(), x = [], y = [], d = [], tt = [], ii = [];
+    for (let i = 0; i < P.d.length; i++) if (P.d[i] >= t && keep(P.y[i])) {{ x.push(P.x[i]); y.push(P.y[i]); d.push(P.d[i]); tt.push(P.t[i]); ii.push(i); }}
+    cur = {{x, y, d, t: tt, i: ii}};
+    shownKey = null; highlight([]);                        // the highlight belonged to the old set of dots
+    const counts = new Array(D.edges.length - 1).fill(0);
+    for (const v of x) {{
+      let a = 0, b = D.edges.length - 1;                 // last edge <= v
+      while (b - a > 1) {{ const m = (a + b) >> 1; if (D.edges[m] <= v) a = m; else b = m; }}
+      counts[a]++;
+    }}
+    Plotly.restyle(id, {{y: [counts]}}, [0]);
+    Plotly.restyle(id, {{x: [x], y: [y], customdata: [tt], "marker.color": [d], "marker.cmin": P.lo, "marker.cmax": P.cmax}}, [1]);
+    shown = x.length;
+    const nTrials = types ? Object.values(D.ttype).filter(c => types.has(c)).length : D.n;
+    l.textContent = "distance >= " + t.toFixed(3) + "  ·  " + x.length + " jumps  ·  " +
+                    (nTrials ? (x.length / nTrials).toFixed(2) : "-") + " per trial";
+    place();
+  }}
+  function place() {{                                    // the readout rides above the thumb, kept inside the slider
+    const W = s.clientWidth, f = (+s.value - +s.min) / (+s.max - +s.min), thumb = 16;
+    const half = l.offsetWidth / 2, x = thumb / 2 + f * (W - thumb);
+    l.style.left = Math.min(Math.max(x, half), W - half) + "px";
+  }}
+  addEventListener("resize", place);
+  function setSigma(newK, keepCount) {{
+    k = newK; ks.value = k;
+    kl.textContent = S().label;
+    let t = S().default;
+    if (keepCount && shown > 0) t = desc[k][Math.min(shown, desc[k].length) - 1];
+    t = Math.min(Math.max(t, S().lo), S().hi);
+    s.value = pos(t);
+    draw(t);
+  }}
+
+  // ── the video ──
+  // A click stops the video on the first frame that shows the jump and marks it; playing (or
+  // scrubbing) marks every jump on screen, i.e. whose second bin the current frame shows and is
+  // still within the UMAP trail (D.video.hold s). Marked jumps are drawn bigger on the raster too.
+  const v = document.getElementById(id + "_v"), o = document.getElementById(id + "_o"),
+        vi = document.getElementById(id + "_vi"), lead = document.getElementById(id + "_lead");
+  const NS = "http://www.w3.org/2000/svg", r = 10.5;
+  const clock = s => Math.floor(s / 60) + ":" + (s % 60).toFixed(1).padStart(4, "0");
+  let leadFrom = 0, pinned = false, ourSeek = false, raf = 0;
+  function highlight(ns) {{
+    Plotly.restyle(id, {{x: [ns.map(n => cur.x[n])], y: [ns.map(n => cur.y[n])], "marker.color": [ns.map(n => cur.d[n])],
+                         "marker.cmin": S().lo, "marker.cmax": S().cmax}}, [2]);
+  }}
+  function el(tag, attrs) {{ const e = document.createElementNS(NS, tag); for (const a in attrs) e.setAttribute(a, attrs[a]); o.appendChild(e); }}
+  function inRect(x, y, R) {{ return x >= R[0] && x <= R[2] && y >= R[1] && y <= R[3]; }}
+  function clampTo(x, y, R) {{ const m = r + 3; return [Math.min(Math.max(x, R[0] + m), R[2] - m), Math.min(Math.max(y, R[1] + m), R[3] - m)]; }}
+  function ring(x, y, outline) {{                          // black open circle; outline: a white edge (maze only)
+    if (outline) el("circle", {{cx: x, cy: y, r: r, fill: "none", stroke: "#fff", "stroke-width": 6}});
+    el("circle", {{cx: x, cy: y, r: r, fill: "none", stroke: "#000", "stroke-width": 3}});
+  }}
+  function triangle(x, y, tx, ty) {{                       // open black equilateral triangle, a corner pointing at (tx, ty)
+    const ang = Math.atan2(ty - y, tx - x), q = 1.6 * r;
+    const pts = [0, 2 * Math.PI / 3, -2 * Math.PI / 3].map(a => [x + q * Math.cos(ang + a), y + q * Math.sin(ang + a)].join(",")).join(" ");
+    el("polygon", {{points: pts, fill: "none", stroke: "#000", "stroke-width": 3, "stroke-linejoin": "round"}});
+  }}
+  function markJump(n) {{                                  // returns true if a point lies outside its panel
+    const g = S().g.slice(8 * cur.i[n], 8 * cur.i[n] + 8), R = D.video.rects;
+    if (!g.length) return false;
+    let off = false;
+    const [e0x, e0y, e1x, e1y, , , m1x, m1y] = g;
+    if (R.embedding && e0x >= 0 && e1x >= 0) {{
+      const [ax, ay] = clampTo(e0x, e0y, R.embedding), [bx, by] = clampTo(e1x, e1y, R.embedding);
+      triangle(ax, ay, bx, by);
+      ring(bx, by, false);
+      off = off || !inRect(e0x, e0y, R.embedding) || !inRect(e1x, e1y, R.embedding);
+    }}
+    if (R.maze && m1x >= 0) {{
+      const [bx, by] = clampTo(m1x, m1y, R.maze);
+      ring(bx, by, true);
+      off = off || !inRect(m1x, m1y, R.maze);
+    }}
+    return off;
+  }}
+  function describe(ns, off) {{
+    if (!ns.length) return "";
+    const one = n => "trial " + cur.y[n] + " at " + clock(cur.t[n]) + " (distance " + cur.d[n].toFixed(2) + ")";
+    return (ns.length === 1 ? "jump: " + one(ns[0]) : ns.length + " jumps: " + ns.map(one).join(", ")) +
+           (off ? "  ·  a marked point lies outside its panel and isn't drawn in the video; its mark sits at the panel edge" : "");
+  }}
+  function show(ns) {{                                      // mark these jumps on the video and the raster
+    const key = ns.join(",");
+    if (key === shownKey) return;
+    shownKey = key;
+    if (o) o.replaceChildren();
+    let off = false;
+    for (const n of ns) off = markJump(n) || off;
+    highlight(ns);
+    vi.textContent = describe(ns, off) || " ";
+  }}
+  function onScreen() {{                                    // the jumps whose second bin this frame shows, within the trail
+    const V = D.video, ft = V.start + Math.floor(v.currentTime * V.fps + 1e-6) / V.fps;
+    const hi = ft - V.bin_s, lo = hi - V.hold;            // jump time t: t + bin_s in (ft - hold, ft]
+    let a = 0, b = cur.t.length;                          // first t > lo
+    while (a < b) {{ const m = (a + b) >> 1; if (cur.t[m] > lo) b = m; else a = m + 1; }}
+    const ns = [];
+    for (let n = a; n < cur.t.length && cur.t[n] <= hi + 1e-9; n++) ns.push(n);
+    return ns;
+  }}
+  function live() {{ if (!pinned) show(onScreen()); }}
+  function loop() {{ live(); raf = v.paused ? 0 : requestAnimationFrame(loop); }}
+  // ── fit the video (tall: three rows) into the side column ──
+  const side = document.querySelector(".side"), player = document.querySelector(".player"), vbar = document.querySelector(".vbar");
+  function fit() {{
+    if (!player) return;
+    const [vw, vh] = v && v.videoWidth ? [v.videoWidth, v.videoHeight] : D.video.size;
+    const W = side.clientWidth - 8, H = side.clientHeight - (vbar ? vbar.offsetHeight + 12 : 0);
+    const k = Math.max(0.05, Math.min(W / vw, H / vh));
+    player.style.width = vw * k + "px"; player.style.height = vh * k + "px";
+  }}
+  addEventListener("resize", fit);
+  if (v) {{
+    v.addEventListener("loadedmetadata", fit);
+    v.addEventListener("play", () => {{ pinned = false; if (!raf) loop(); }});
+    v.addEventListener("pause", live);
+    v.addEventListener("seeked", () => {{ if (!ourSeek) {{ pinned = false; live(); }} }});
+    lead.addEventListener("click", () => {{ pinned = false; v.currentTime = leadFrom; v.play(); }});
+    const skip = dt => {{ pinned = false; v.currentTime = Math.min(Math.max(0, v.currentTime + dt), v.duration || 1e9); }};
+    document.getElementById(id + "_back").addEventListener("click", () => skip(-5));
+    document.getElementById(id + "_fwd").addEventListener("click", () => skip(5));
+    addEventListener("keydown", e => {{                    // arrow keys skip too, unless a control has the focus
+      if (/^(INPUT|SELECT|TEXTAREA|VIDEO)$/.test(document.activeElement.tagName)) return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {{ e.preventDefault(); skip(e.key === "ArrowLeft" ? -5 : 5); }}
+    }});
+  }}
+  fit();
+  document.getElementById(id).on("plotly_click", ev => {{
+    const p = ev.points.find(q => q.curveNumber === 1);
+    if (!p) return;
+    const n = p.pointIndex, t = cur.t[n];
+    if (!v) {{ highlight([n]); return; }}
+    // the first frame that shows the jump's second bin (t + one bin), then the middle of that frame
+    const V = D.video, f = Math.ceil((t + V.bin_s - V.start) * V.fps - 1e-6);
+    const at = Math.max(0, (f + 0.5) / V.fps);
+    pinned = true;
+    v.pause();
+    const end = isFinite(v.duration) ? v.duration : V.length;
+    if (t < V.start || at > end) {{                       // a short video doesn't hold every jump
+      shownKey = null; if (o) o.replaceChildren(); highlight([n]);
+      lead.disabled = true;
+      vi.textContent = "trial " + cur.y[n] + "  ·  jump at " + clock(t) + " is outside this video, " +
+                       "which covers session " + clock(V.start) + "-" + clock(V.start + end) + " only";
+      return;
+    }}
+    leadFrom = Math.max(0, t - V.start - D.lead);
+    lead.disabled = false;
+    ourSeek = true;
+    v.addEventListener("seeked", () => {{ ourSeek = false; shownKey = null; show([n]); }}, {{once: true}});
+    v.currentTime = at;
+  }});
+
+  // ── the divider between raster and video ──
+  const main = document.getElementById(id + "_main"), dv = document.getElementById(id + "_div");
+  dv.addEventListener("mousedown", e0 => {{
+    e0.preventDefault();
+    const W = main.parentElement.getBoundingClientRect();
+    const move = e => {{ main.style.flexBasis = Math.min(85, Math.max(20, 100 * (e.clientX - W.left) / W.width)) + "%"; }};
+    const up = () => {{ removeEventListener("mousemove", move); removeEventListener("mouseup", up); Plotly.Plots.resize(id); place(); fit(); }};
+    addEventListener("mousemove", move); addEventListener("mouseup", up);
+  }});
+
+  ks.addEventListener("input", () => setSigma(+ks.value, true));
+  s.addEventListener("input", () => draw(thr(+s.value)));
+  setSigma(D.start, false);
+  Plotly.Plots.resize(id);                                // fit the column it ended up in
+}})();
+</script>
+</body></html>"""
