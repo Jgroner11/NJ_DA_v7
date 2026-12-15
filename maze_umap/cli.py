@@ -12,7 +12,8 @@
     ports [--n-trials N]        a video of N trials in a row with each trial's start and end port
     sweep EMB [--sigmas] [--bins]  one embedding across smoothing widths / bin sizes, side by side
     all                         every figure above for the standard set (no videos)
-    viewer                      rebuild figures/viewer.html (every command that writes figures does it too)
+    viewer [--link FIGURE...]   rebuild figures/viewer.html (every command that writes figures does it too)
+    sync [--dry-run]            mirror figures/ to the shared drive (params drive_figures)
 
 Every command takes --session (default: all sessions in sessions.txt) and --bin.
 """
@@ -356,8 +357,15 @@ STANDARD_EMBEDDINGS = ['full', 'correct_rewarded', 'patch_{p}_all', 'patch_{p}_p
 
 
 def cmd_viewer(args):
-    from .plots.viewer import build
+    from .plots.viewer import build, link
     build()
+    for figure in args.link or []:
+        link(figure)
+
+
+def cmd_sync(args):
+    from .sync import sync
+    sync(dry_run=args.dry_run)
 
 
 def cmd_all(args):
@@ -478,11 +486,18 @@ def main(argv=None):
     p.set_defaults(func=cmd_all)
 
     p = sub.add_parser('viewer', help='rebuild figures/viewer.html: every figure, flip between sessions')
+    p.add_argument('--link', nargs='+', metavar='FIGURE',
+                   help='also write figures/links/<figure>.html, a page that opens the viewer on FIGURE '
+                        '(a path below figures/, e.g. 26/jumps/full/raster_10ms.html), for linking from slides')
     p.set_defaults(func=cmd_viewer)
+
+    p = sub.add_parser('sync', help='rebuild the viewer and mirror figures/ to params drive_figures (the shared drive)')
+    p.add_argument('--dry-run', action='store_true', help='list what would be copied and deleted, change nothing')
+    p.set_defaults(func=cmd_sync)
 
     args = ap.parse_args(argv)
     args.func(args)
-    if args.command not in ('fetch', 'check', 'list', 'viewer'):    # keep the viewer's list of figures current
+    if args.command not in ('fetch', 'check', 'list', 'viewer', 'sync'):    # keep the viewer's list of figures current
         try:
             from .plots.viewer import build
             build()

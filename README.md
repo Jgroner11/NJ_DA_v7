@@ -274,6 +274,19 @@ It copies nothing: it's one page that points at the files where they are. The sa
 
 A page opened from disk can't list folders, so the viewer holds a list of the files. Every command that writes figures rebuilds it when it finishes; `viewer` rebuilds it on its own, e.g. after deleting figures.
 
+To link a slide (or a Teams post) to one figure in the viewer, make a link page for it and link to that page:
+```powershell
+python -m maze_umap viewer --link 26/jumps/full/raster_10ms.html
+```
+It writes `figures/links/26_jumps_full_raster_10ms.html`, which opens the viewer on that figure and session. A link straight to `viewer.html#...` isn't safe: PowerPoint can drop everything after `#`.
+
+### `sync`: mirror the figures to the shared drive
+```powershell
+python -m maze_umap sync              # rebuild the viewer, then mirror
+python -m maze_umap sync --dry-run    # list what would change, change nothing
+```
+Copies `figures/` to `drive_figures` in `params.yaml` (`G:/Shared drives/FinkelsteinLab/People/JacobGroner/NJ_DA_v7/figures`), so another computer signed into the shared drive can open `viewer.html` there. It's a one-way mirror (`robocopy /MIR`): only new or changed files are copied, and files deleted from `figures/` are deleted from the drive copy too (Drive keeps them in its trash for 30 days). So `drive_figures` must be a folder of its own. Nothing is synced automatically: run it after making figures you want to show. In a deck saved in `JacobGroner/`, link to `NJ_DA_v7/figures/links/<page>.html` as a relative link, so it works whatever drive letter the other computer gives the shared drive.
+
 ## What you can pass
 
 ### Embeddings (`umap`, `jumps`, `pairs`, `warp`, `video --embedding`)
@@ -317,6 +330,7 @@ Defaults for bin size, smoothing, UMAP parameters, the reward threshold, block l
 | `figures/<session>/pairs/` | distance matrices (`.npz`), heatmaps, comparisons, rank-disagreement `.csv` |
 | `figures/<session>/videos/` | `.mp4` videos and `--frame` stills |
 | `figures/viewer.html` | the figure viewer (`viewer`) |
+| `figures/links/` | pages that open the viewer on one figure (`viewer --link`) |
 | `cache/raw/<session>/` | what `fetch` downloaded |
 | `cache/umap/`, `cache/counts/` | fitted UMAPs and spike counts (delete a file to force a refit / recount) |
 

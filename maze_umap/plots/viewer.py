@@ -16,12 +16,14 @@ figure; when a session has several (e.g. two frames), a dropdown picks one.
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 
 from ..config import FIGURES, sessions
 
 SHOW = {'.html': 'html', '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.svg': 'image', '.mp4': 'video'}
 DATA = {'.csv', '.npz'}                         # not shown, but linked from the figure of the same name
 VIEWER = 'viewer.html'
+LINKS = 'links'                                 # figures/links/: small pages that open the viewer on one figure
 
 # parts of a name that differ between sessions for the same kind of figure
 VARYING = [(re.compile(r'(?<![\d.])\d+s_\d+s(?=_)'), '<window>'),     # video time window: 0s_5014s
@@ -39,7 +41,8 @@ def scan(root=FIGURES):
     """One dict per viewable file below root: path (relative, '/'), session (or ''),
     folder (below the session), name, stem, family, kind, data (sibling data files), mtime."""
     known = [str(s.session) for s in sessions()]
-    files = [p for p in root.rglob('*') if p.is_file() and p.name != VIEWER]
+    files = [p for p in root.rglob('*') if p.is_file() and p.name != VIEWER
+             and p.relative_to(root).parts[0] != LINKS]
     data = {}
     for p in files:
         if p.suffix.lower() in DATA:
@@ -75,6 +78,29 @@ def build(root=FIGURES, log=print):
                     encoding='utf-8')
     log(f'  viewer: {len(files)} figures -> {path}')
     return path
+
+
+def link(figure, root=FIGURES, log=print):
+    """Write root/links/<figure with / as _>.html: a page that opens the viewer on this
+    figure (a path below root, e.g. 26/jumps/full/raster_10ms.html). It exists because a
+    link from PowerPoint or Teams can't carry the viewer's #figure@session part reliably;
+    the page holds it instead. Returns its path."""
+    from urllib.parse import quote
+    figure = Path(figure).as_posix().strip('/')
+    p = root / figure
+    if not p.is_file():
+        raise SystemExit(f'no figure {figure} in {root}')
+    f = next((f for f in scan(root) if f['path'] == figure), None)
+    if f is None:
+        raise SystemExit(f'{figure} is not a figure the viewer shows')
+    target = f'../{VIEWER}#{quote(f["family"], safe="")}@{f["session"]}@{quote(f["name"], safe="")}'
+    out = root / LINKS / (figure.replace('/', '_'))
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(f'<!doctype html><meta charset="utf-8"><title>{figure}</title>'
+                   f'<meta http-equiv="refresh" content="0; url={target}">'
+                   f'<a href="{target}">open {figure} in the figure viewer</a>', encoding='utf-8')
+    log(f'  link: {out}')
+    return out
 
 
 PAGE = r"""<!doctype html>

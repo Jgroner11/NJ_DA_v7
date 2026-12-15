@@ -123,19 +123,48 @@ def step_histograms(cells, title):
 
 
 # ── pairs ──
+PAIR_LABEL_MIN = 0.025         # a group narrower than this share of the trials gets no axis label (its colour is in the legend)
+
+
 def pair_heatmap(session, trials, D, label, title):
+    """Pairwise trial distances, trials sorted by label. Each group of trials gets a colour
+    strip along the top and left edges, its name on both axes (when wide enough to fit) and
+    a legend entry; white lines separate the groups."""
     values = session.trials.set_index('trial')[label].reindex(trials).to_numpy()
     order = np.lexsort((trials, values))
-    names, _ = category_style(label, values)
+    names, colours = category_style(label, values)
     ticks = [f'{t} · {names.get(v, v)}' for t, v in zip(trials[order], values[order])]
+    n = len(order)
     fig = go.Figure(go.Heatmap(z=D[np.ix_(order, order)], x=ticks, y=ticks, colorscale='Viridis',
-                               colorbar=dict(title='distance')))
-    bounds = np.flatnonzero(np.diff(values[order]) != 0) + 0.5
-    for bd in bounds:
-        fig.add_shape(type='line', x0=bd, x1=bd, y0=-0.5, y1=len(order) - 0.5, line=dict(color='white', width=1), xref='x', yref='y')
-        fig.add_shape(type='line', y0=bd, y1=bd, x0=-0.5, x1=len(order) - 0.5, line=dict(color='white', width=1), xref='x', yref='y')
-    fig.update_layout(title=f'{title} · sorted by {label}', width=950, height=900,
-                      xaxis=dict(showticklabels=False), yaxis=dict(showticklabels=False, autorange='reversed'))
+                               colorbar=dict(title='distance'), showlegend=False))
+    sorted_v = values[order]
+    edges = np.r_[0, np.flatnonzero(np.diff(sorted_v) != 0) + 1, n]          # group k spans rows edges[k]..edges[k+1]-1
+    for bd in edges[1:-1] - 0.5:
+        fig.add_shape(type='line', x0=bd, x1=bd, y0=-0.5, y1=n - 0.5, line=dict(color='white', width=1), xref='x', yref='y')
+        fig.add_shape(type='line', y0=bd, y1=bd, x0=-0.5, x1=n - 0.5, line=dict(color='white', width=1), xref='x', yref='y')
+    tickvals, ticktext = [], []
+    for a, b in zip(edges[:-1], edges[1:]):
+        v = sorted_v[a]
+        name, colour = names.get(v, str(v)), colours.get(v, '#999')
+        # colour strips just outside the top and left edges of the matrix
+        fig.add_shape(type='rect', x0=a - 0.5, x1=b - 0.5, y0=1.005, y1=1.03, xref='x', yref='paper',
+                      fillcolor=colour, line_width=0)
+        fig.add_shape(type='rect', y0=a - 0.5, y1=b - 0.5, x0=-0.03, x1=-0.005, yref='y', xref='paper',
+                      fillcolor=colour, line_width=0)
+        if (b - a) / n >= PAIR_LABEL_MIN:
+            tickvals.append(ticks[(a + b - 1) // 2])
+            ticktext.append(f'{name} ({b - a})')
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode='markers', name=f'{name} ({b - a})',
+                                 marker=dict(symbol='square', size=12, color=colour)))
+    axis = dict(tickmode='array', tickvals=tickvals, ticktext=ticktext, ticks='', showgrid=False, zeroline=False)
+    fig.update_traces(colorbar=dict(title='distance', x=1.01, xanchor='left', len=0.6, y=0, yanchor='bottom'),
+                      selector=dict(type='heatmap'))
+    fig.update_layout(title=dict(text=f'{title} · sorted by {label}', y=0.985, yref='container'),
+                      width=1250, height=1050, plot_bgcolor='white',
+                      xaxis=dict(**axis, side='top', tickangle=-35, ticklabelstandoff=22),
+                      yaxis=dict(**axis, autorange='reversed', ticklabelstandoff=26),
+                      legend=dict(title=label, x=1.01, y=1, xanchor='left', yanchor='top'),
+                      margin=dict(t=230, l=230, r=260))
     return fig
 
 

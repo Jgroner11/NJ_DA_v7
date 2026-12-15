@@ -51,3 +51,7 @@ video:
 
 # One colour per port, port 1 first, in dark/light pairs (v5/v6 palette).
 port_colors: ['#CC4054', '#FF8C80', '#3373CC', '#8CBFFF', '#409959', '#A6CC8C', '#8C66B3', '#E699D9']
+
+# Where `sync` mirrors figures/ to. A folder of its own: the mirror deletes anything in it
+# that isn't in figures/. Open viewer.html there to browse the figures from another computer.
+drive_figures: 'G:/Shared drives/FinkelsteinLab/People/JacobGroner/NJ_DA_v7/figures'
