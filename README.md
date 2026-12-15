@@ -108,6 +108,8 @@ python -m maze_umap jumps EMBEDDING [--by LABEL ...] [--threshold T]
 ```
 Measures the UMAP distance from each bin to the next (only between neighbouring bins that are both in the embedding). Writes a histogram, a map of the big jumps at head position on the maze, and jump counts, jumps per trial and jumps per second for each value of every `--by` label (figure + CSV).
 
+The `by_<label>` pages have a **threshold slider** (logarithmic, starting at the threshold) that recounts the bars in the browser. When more than one session has a `by_<label>` page at that bin size, it also writes `figures/all/jumps/<embedding>/by_<label>_<bin>ms.html`: the same three charts averaged over those sessions, each session counting equally and drawn as a marker. Each label value's mean is over the sessions that have it. In the viewer it is the `all` button, after the sessions. The CSV is at the starting threshold. The `.npz` of the same name holds the step distances the page recounts from, so the mean page is rebuilt from every session's `.npz`; run all sessions together to keep it current.
+
 It also writes `phase_<bin>ms` (figure + CSV): the jump rate (jumps per second) through the trial. Top row: start → reward warped onto 0–1 (each trial's wait before the reward stretched to fit), then the seconds after the reward unwarped, since every trial ends a fixed ~2.1 s after it. Bottom row, as a check on the warp: unwarped seconds since the trial's start, and seconds relative to the reward. Each panel shows all trials and the trials with a short / long wait before the reward (split at the median). The rate in a bin is jumps divided by the time spent in it over all trials, so long trials don't count more just because their warped bins last longer; bins with under 5 s of data are left empty.
 
 ```powershell
@@ -118,6 +120,23 @@ python -m maze_umap jumps patch_3_all --session 26 --by trial_type
 python -m maze_umap jumps full --session 26 --bin 10 --subsample 10 --threshold 1
 ```
 Default threshold: `jumps.threshold` in `params.yaml` (2).
+
+### `jump-speed`: head speed around jumps
+```
+python -m maze_umap jump-speed EMBEDDING [--threshold T] [--window S]
+```
+Writes `jumps/<embedding>/speed_<bin>ms.html`: the mean headstage speed (pixels/s, ± SEM over jumps) from `--window` seconds (3) before to after every in-trial jump, time 0 being the boundary between the jump's two bins. The dashed line is the session's mean speed over all in-trial time, for reference.
+
+The threshold slider steps through one fixed grid shared by every session (`speed.THRESHOLDS`: 121 values, log-spaced from 0.05 to 50), so a value means the same in each session and the viewer can carry it across sessions. A session's slider only offers the thresholds from the 90th percentile of its in-trial step distances up to the last one that leaves at least 10 jumps. The y axis stays fixed as the slider moves; it fits the thresholds with at least 30 jumps, so the noisiest high ones can run off the top.
+
+With more than one session, it also writes `figures/all/jumps/<embedding>/speed_<bin>ms.html` (the `all` button in the viewer): the mean over sessions of their speed curves, each session counting equally, with each session as a thin line and the dashed line at the mean of their mean speeds. Its slider only offers thresholds where every session has at least 10 jumps. It is built from the `speed_<bin>ms.npz` saved next to each session's page, so run all sessions together to keep it current.
+
+Speed comes from the 40 fps tracking, not the bins, so it is the same at every bin size: frames under `tracking.min_likelihood` are dropped, gaps over 0.25 s are not bridged, and x and y are smoothed with a 100 ms Gaussian before differentiating (`analyses/speed.py`).
+
+```powershell
+python -m maze_umap jump-speed full --bin 100
+python -m maze_umap jump-speed full --bin 10
+```
 
 ### `jump-raster`: every jump through every trial
 ```
@@ -269,6 +288,8 @@ It skips UMAP figures that already exist. It makes no videos.
 python -m maze_umap viewer
 ```
 Open `figures/viewer.html` in a browser. On the left is every figure kind, grouped by folder, with the sessions that have it. Pick one and it shows on the right: HTML figures stay interactive, PNGs show as images and MP4s play. The session buttons (or ← / →) switch to the same figure in another session; sessions without it are greyed out. ↑ / ↓ move to the next figure in the list, and the filter box narrows the list (`phase 10ms`, `videos`). The keys work when the viewer, not the figure, has focus: click the bar or the list first. The bar links the file itself and any `.csv` of the same name.
+
+**Thresholds carry over.** On a page with a threshold slider (`jumps by_<label>`, `jump-raster`), move the slider and then switch session: the next session opens at the same value (clamped to its slider's range). Each figure keeps its own value, so the 10 ms raster's threshold doesn't move the 100 ms one. The value lasts until you reload the viewer.
 
 It copies nothing: it's one page that points at the files where they are. The same figure in different sessions is the same path below `figures/<session>/`. In names with a time window, trial range or frame time (videos and stills), those parts are ignored, so each session's `jump_review` video counts as one figure, and moving between sessions keeps the video's time. When a session has several (e.g. stills at different times), a dropdown picks one.
 

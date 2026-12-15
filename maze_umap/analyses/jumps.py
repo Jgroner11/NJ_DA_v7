@@ -186,3 +186,21 @@ def raster(steps, session, floor):
                           'bin': st.bin.to_numpy()})
     jumps = jumps[(jumps.x >= 0) & (jumps.x <= 1)].reset_index(drop=True)
     return jumps, r_bar, len(t) - len(kept)
+
+
+# ── jumps per label value at any threshold ──
+def group_distances(steps, session, label, threshold, floor_q=90):
+    """What by_group needs to be recounted at any threshold, for a page with a slider:
+    floor (the smaller of the floor_q-th percentile of in-trial step distances and threshold),
+    and per label value: trials, seconds and the distances of its in-trial steps at or above
+    floor, largest first. Values 0 / '' (unlabelled) are left out, as in the bar charts."""
+    st = attach(steps[steps.in_trial], session, label)
+    floor = float(min(np.percentile(st.distance, floor_q), threshold))
+    secs = session.bin_ms / 1000
+    out = {}
+    for v, g in st.groupby(label):
+        if v in (0, '', False):
+            continue
+        d = np.sort(g.distance.to_numpy()[g.distance.to_numpy() >= floor])[::-1]
+        out[v] = dict(trials=int(g.trial.nunique()), seconds=float(len(g) * secs), distances=d)
+    return floor, out

@@ -40,16 +40,255 @@ def jump_map(session, steps, threshold, title):
     return fig
 
 
-def jump_bars(summary, label, threshold, title):
-    lab = get(label)
-    names, colours = category_style(label, summary[label].to_numpy()) if lab.kind in ('category', 'bool', 'text') else ({}, {})
-    x = [names.get(v, str(v)) for v in summary[label]]
-    c = [colours.get(v, '#777') for v in summary[label]]
-    fig = make_subplots(rows=1, cols=3, subplot_titles=['jumps', 'jumps per trial', 'jumps per second'])
-    for i, col in enumerate(['jumps', 'jumps_per_trial', 'jumps_per_second'], start=1):
-        fig.add_trace(go.Bar(x=x, y=summary[col], marker_color=c, showlegend=False), row=1, col=i)
-    fig.update_layout(title=f'{title} · jumps (distance >= {threshold}) by {label}', height=600)
-    return fig
+SESSION_SYMBOLS = ['circle', 'diamond', 'square', 'triangle-up', 'x', 'star']
+
+# Sent to the viewer when a page's threshold slider moves; the viewer passes the value
+# back (#thr=...) to the next page of the same figure, e.g. another session's.
+THRESHOLD_JS = """
+  function initialThreshold() {
+    const m = /[#&]thr=([0-9.eE+-]+)/.exec(location.hash);
+    return m ? +m[1] : null;
+  }
+  function reportThreshold(t) {
+    if (window.parent !== window) window.parent.postMessage({maze_umap: "threshold", value: t}, "*");
+  }
+"""
+
+
+def jump_bars_page(by_session, current, label, threshold, title):
+    """One HTML page of jumps by label value, with a threshold slider: three bar charts,
+    jumps, jumps per trial and jumps per second.
+
+    by_session: {session: (floor, groups)} from jumps.group_distances, for every session
+    available. current: the session the page shows, or None for the mean over all of
+    them, where each session is also a marker on every chart (a label value missing from
+    a session is left out of its mean, and every session counts equally). The slider is
+    logarithmic, from the highest floor of any session (so a threshold is valid in all of
+    them) to the largest distance, and starts at threshold, or at #thr=... in the page's
+    address (the viewer sets it, to carry a threshold across sessions).
+    """
+    import json
+    from plotly.offline import get_plotlyjs_version
+
+    codes = sorted({v for _, g in by_session.values() for v in g})
+    names, colours = category_style(label, np.array(codes))
+    types = [dict(code=str(v), name=names.get(v, str(v)), colour=colours.get(v, '#777')) for v in codes]
+    lo = max(f for f, _ in by_session.values())
+    hi = max(float(g['distances'][0]) for _, gs in by_session.values() for g in gs.values() if len(g['distances']))
+    shown = list(by_session) if current is None else [current]
+    order = [str(k) for k in shown]
+    sessions = {str(k): {str(v): dict(n=g['trials'], s=g['seconds'], d=np.round(g['distances'][g['distances'] >= lo], 4).tolist())
+                         for v, g in by_session[k][1].items()} for k in shown}
+    data = dict(types=types, sessions=sessions, order=order, mean=current is None, lo=lo, hi=hi,
+                start=min(max(threshold, lo), hi))
+    x = [t['name'] for t in types]
+    c = [t['colour'] for t in types]
+    who = f'mean of sessions {", ".join(order)}' if current is None else f'session {current}'
+    metrics = ['jumps', 'jumps per trial', 'jumps per second']
+    fig = make_subplots(rows=1, cols=3, horizontal_spacing=0.07, subplot_titles=metrics)
+    for i, m in enumerate(metrics):                    # traces 0-2: the bars
+        if current is None:
+            fig.add_trace(go.Bar(x=x, y=[0] * len(x), marker_color=c, opacity=0.6, showlegend=False,
+                                 hovertemplate=f'%{{x}}<br>mean {m}: %{{y:.3f}}<extra></extra>'), row=1, col=i + 1)
+        else:
+            fig.add_trace(go.Bar(x=x, y=[0] * len(x), marker_color=c, showlegend=False, customdata=[[0, 0, 0]] * len(x),
+                                 hovertemplate='%{x}<br>%{y:.3f}<br>%{customdata[0]} jumps · %{customdata[1]} trials · '
+                                               '%{customdata[2]:.0f} s<extra></extra>'), row=1, col=i + 1)
+    if current is None:                                # traces 3...: one marker trace per session and chart
+        for i, m in enumerate(metrics):
+            for k, sname in enumerate(order):
+                fig.add_trace(go.Scatter(x=x, y=[None] * len(x), mode='markers', name=f'session {sname}',
+                                         legendgroup=sname, showlegend=i == 0,
+                                         marker=dict(symbol=SESSION_SYMBOLS[k % len(SESSION_SYMBOLS)], size=9,
+                                                     color='#222', line=dict(width=1, color='white')),
+                                         hovertemplate=f'session {sname}<br>%{{x}}: %{{y:.3f}} {m}<extra></extra>'),
+                              row=1, col=i + 1)
+    fig.update_xaxes(tickangle=-40)
+    fig.update_yaxes(rangemode='tozero', gridcolor='#EEE')
+    fig.update_layout(title=f'{title} · jumps by {label}', height=620, plot_bgcolor='white', bargap=0.25,
+                      legend=dict(orientation='h', x=1, xanchor='right', y=1.12), margin=dict(t=110, b=160))
+    div = 'bars'
+    note = ('Bars: the mean over sessions, each session counting equally; markers: each session. '
+            if current is None else '')
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>{title} · jumps by {label}</title>
+<script src="https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"></script>
+<style>
+  body {{ font-family: Arial, sans-serif; color: #222; margin: 0; }}
+  .ctl {{ display: flex; gap: 10px; align-items: flex-end; font-size: 14px; margin: 10px 60px 0 16px; }}
+  .ctl label {{ flex: none; padding-bottom: 2px; }}
+  .slider {{ flex: 1; position: relative; padding-top: 18px; }}
+  .slider input {{ width: 100%; margin: 0; }}
+  .bubble {{ position: absolute; top: 0; white-space: nowrap; font-size: 12px; transform: translateX(-50%); }}
+  .note {{ color: #666; font-size: 12px; margin: 4px 16px; }}
+</style></head><body>
+<div class="ctl"><label>threshold</label><div class="slider"><span class="bubble" id="l"></span>
+  <input type="range" id="s" min="0" max="400" step="1"></div></div>
+<div class="note">{note}A jump is an in-trial step at or above the threshold. The slider runs from {lo:.3f} to {hi:.3f}
+  (logarithmic); the same value is used for every session, and the viewer keeps it when you switch session.</div>
+{fig.to_html(full_html=False, include_plotlyjs=False, div_id=div)}
+<script>
+(function () {{
+  const D = {json.dumps(data)}, id = "{div}";
+  {THRESHOLD_JS}
+  const s = document.getElementById("s"), l = document.getElementById("l");
+  const thr = v => D.lo * Math.pow(D.hi / D.lo, v / 400);
+  const pos = t => Math.round(400 * Math.log(t / D.lo) / Math.log(D.hi / D.lo));
+  function count(d, t) {{                                  // d is largest first: how many are >= t
+    let a = 0, b = d.length;
+    while (a < b) {{ const m = (a + b) >> 1; if (d[m] >= t) a = m + 1; else b = m; }}
+    return a;
+  }}
+  function values(sname, t) {{                             // per type: [jumps, per trial, per second, trials, seconds] or null
+    const S = D.sessions[sname];
+    return D.types.map(T => {{ const g = S[T.code]; if (!g) return null; const j = count(g.d, t); return [j, j / g.n, j / g.s, g.n, g.s]; }});
+  }}
+  const mean = v => {{ v = v.filter(x => x !== null); return v.length ? v.reduce((a, b) => a + b) / v.length : null; }};
+  function draw(t) {{
+    const per = D.order.map(sn => values(sn, t));        // [session][type]
+    let total = 0;
+    if (D.mean) {{
+      const bars = [0, 1, 2].map(m => D.types.map((_, i) => mean(per.map(p => p[i] ? p[i][m] : null))));
+      Plotly.restyle(id, {{y: bars}}, [0, 1, 2]);
+      const ys = [], idx = [];
+      [0, 1, 2].forEach(m => per.forEach((p, k) => {{ ys.push(p.map(v => v ? v[m] : null)); idx.push(3 + m * D.order.length + k); }}));
+      Plotly.restyle(id, {{y: ys}}, idx);
+      total = per.reduce((a, p) => a + p.reduce((b, v) => b + (v ? v[0] : 0), 0), 0) / per.length;
+      l.textContent = "distance >= " + t.toFixed(3) + "  ·  " + total.toFixed(1) + " jumps per session on average";
+    }} else {{
+      const r = per[0], cd = r.map(v => v ? [v[0], v[3], v[4]] : [0, 0, 0]);
+      Plotly.restyle(id, {{y: [0, 1, 2].map(m => r.map(v => v ? v[m] : null)), customdata: [cd, cd, cd]}}, [0, 1, 2]);
+      total = r.reduce((a, v) => a + (v ? v[0] : 0), 0);
+      l.textContent = "distance >= " + t.toFixed(3) + "  ·  " + total + " jumps in session " + D.order[0];
+    }}
+    const W = s.clientWidth, f = +s.value / 400, half = l.offsetWidth / 2, x = 8 + f * (W - 16);
+    l.style.left = Math.min(Math.max(x, half), W - half) + "px";
+  }}
+  s.addEventListener("input", () => {{ const t = thr(+s.value); draw(t); reportThreshold(t); }});
+  const t0 = initialThreshold();
+  const start = Math.min(Math.max(t0 !== null ? t0 : D.start, D.lo), D.hi);
+  s.value = pos(start);
+  draw(start);
+  addEventListener("resize", () => draw(thr(+s.value)));
+}})();
+</script></body></html>"""
+
+
+SESSION_LINE_COLOURS = ['#2b6cb0', '#38a169', '#d69e2e', '#805ad5', '#dd6b20', '#319795']
+
+
+def jump_speed_page(by_session, threshold, title):
+    """HTML page: mean head speed around jumps, with a threshold slider and a dashed line at
+    the mean in-trial speed.
+
+    by_session: {session: r} from speed.around_jumps (all on speed.THRESHOLDS). One session:
+    its mean ± SEM over jumps. Several: the mean over sessions (each counting equally) in
+    red, each session as a thin line, and the dashed line at the mean of their mean speeds;
+    the slider then only offers thresholds every session has enough jumps at. The slider
+    starts nearest threshold, or #thr=... from the viewer. The y axis stays put as it moves.
+    """
+    import json
+    from plotly.offline import get_plotlyjs_version
+
+    names = [str(k) for k in by_session]
+    rs = list(by_session.values())
+    o = np.round(rs[0]['offsets'], 4).tolist()
+    valid = np.all([np.isfinite(r['mean']).any(axis=1) for r in rs], axis=0)
+    rows = np.flatnonzero(valid)
+    if not len(rows):
+        raise ValueError('no threshold has enough jumps in every session')
+    th = rs[0]['thresholds'][rows]
+    rnd = lambda a: [[None if not np.isfinite(x) else round(float(x), 2) for x in row] for row in a]
+    single = len(rs) == 1
+    if single:
+        r = rs[0]
+        mean, sem = r['mean'][rows], r['sem'][rows]
+        steady = r['n'][rows] >= 30                                         # y axis: thresholds with 30+ jumps, so a few noisy
+        top = np.nanmax((mean + sem)[steady] if steady.any() else mean + sem)  # high ones don't squash the rest
+        data = dict(th=np.round(th, 4).tolist(), n=[[int(x)] for x in r['n'][rows]], mean=rnd(mean), sem=rnd(sem))
+    else:
+        per = np.array([r['mean'][rows] for r in rs])                     # session x threshold x offset
+        mean = np.nanmean(per, axis=0)
+        steady = np.min([r['n'][rows] for r in rs], axis=0) >= 30
+        top = np.nanmax(per[:, steady] if steady.any() else per)
+        data = dict(th=np.round(th, 4).tolist(), n=[[int(r['n'][i]) for r in rs] for i in rows], mean=rnd(mean),
+                    per=[rnd(p) for p in per])
+    speed = float(np.mean([r['mean_speed'] for r in rs]))
+    top = max(top, speed) * 1.1
+    start = int(np.argmin(np.abs(np.log(th / threshold))))
+
+    fig = go.Figure()
+    if single:
+        fig.add_trace(go.Scatter(x=o + o[::-1], y=[0] * (2 * len(o)), fill='toself', fillcolor='rgba(203,24,29,0.2)',
+                                 line=dict(width=0), hoverinfo='skip', showlegend=False))        # 0: SEM band
+        fig.add_trace(go.Scatter(x=o, y=[0] * len(o), line=dict(color='#cb181d', width=2.5), name='jumps',
+                                 hovertemplate='%{x:.2f} s<br>%{y:.1f} px/s<extra>jumps</extra>'))  # 1: mean
+    else:
+        fig.add_trace(go.Scatter(x=o, y=[0] * len(o), line=dict(color='#cb181d', width=3),
+                                 name=f'mean of sessions {", ".join(names)}',
+                                 hovertemplate='%{x:.2f} s<br>%{y:.1f} px/s<extra>mean</extra>'))  # 0: mean
+        for k, nm in enumerate(names):                                                         # 1...: sessions
+            fig.add_trace(go.Scatter(x=o, y=[0] * len(o), name=f'session {nm}',
+                                     line=dict(color=SESSION_LINE_COLOURS[k % len(SESSION_LINE_COLOURS)], width=1.2),
+                                     opacity=0.7, hovertemplate=f'%{{x:.2f}} s<br>%{{y:.1f}} px/s<extra>session {nm}</extra>'))
+    fig.add_hline(y=speed, line=dict(color='#555', dash='dash', width=1.5),
+                  annotation_text=f'mean in-trial speed {speed:.0f} px/s', annotation_position='top left')
+    fig.add_vline(x=0, line=dict(color='#222', dash='dot', width=1))
+    fig.update_xaxes(title='time from jump (s)', zeroline=False, gridcolor='#EEE')
+    fig.update_yaxes(title='head speed (pixels/s)', range=[0, top], gridcolor='#EEE')
+    fig.update_layout(title=f'{title} · head speed around jumps', height=560, plot_bgcolor='white',
+                      legend=dict(x=0.99, xanchor='right', y=0.01, yanchor='bottom'), margin=dict(t=70))
+    what = ('Red: mean headstage speed (± SEM over jumps) around every in-trial jump at or above the threshold'
+            if single else
+            f'Red: the mean over sessions {", ".join(names)}, each counting equally, of their mean headstage speed around '
+            'in-trial jumps at or above the threshold; thin lines: each session. The slider only offers thresholds every '
+            'session has at least 10 jumps at')
+    dashed = 'the mean speed over all in-trial time' if single else 'the mean of the sessions\' mean in-trial speeds'
+    div = 'speed'
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>{title} · head speed around jumps</title>
+<script src="https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"></script>
+<style>
+  body {{ font-family: Arial, sans-serif; color: #222; margin: 0; }}
+  .ctl {{ display: flex; gap: 10px; align-items: flex-end; font-size: 14px; margin: 10px 60px 0 16px; }}
+  .ctl label {{ flex: none; padding-bottom: 2px; }}
+  .slider {{ flex: 1; position: relative; padding-top: 18px; }}
+  .slider input {{ width: 100%; margin: 0; }}
+  .bubble {{ position: absolute; top: 0; white-space: nowrap; font-size: 12px; transform: translateX(-50%); }}
+  .note {{ color: #666; font-size: 12px; margin: 4px 16px; }}
+</style></head><body>
+<div class="ctl"><label>threshold</label><div class="slider"><span class="bubble" id="l"></span>
+  <input type="range" id="s" min="0" max="{len(th) - 1}" step="1"></div></div>
+<div class="note">{what}. Time 0 is the boundary between the jump's two bins. Dashed: {dashed}. Speed from the 40 fps
+  tracking, smoothed with a 100 ms Gaussian. The viewer keeps the threshold when you switch session.</div>
+{fig.to_html(full_html=False, include_plotlyjs=False, div_id=div)}
+<script>
+(function () {{
+  const D = {json.dumps(data)}, o = {json.dumps(o)}, names = {json.dumps(names)}, id = "{div}";
+  {THRESHOLD_JS}
+  const s = document.getElementById("s"), l = document.getElementById("l");
+  function draw(i) {{
+    const m = D.mean[i];
+    if (D.sem) {{
+      const e = D.sem[i];
+      const up = m.map((v, j) => v === null ? null : v + e[j]), dn = m.map((v, j) => v === null ? null : v - e[j]);
+      Plotly.restyle(id, {{y: [up.concat(dn.slice().reverse()), m]}}, [0, 1]);
+      l.textContent = "distance >= " + D.th[i].toFixed(3) + "  ·  " + D.n[i][0] + " jumps";
+    }} else {{
+      Plotly.restyle(id, {{y: [m].concat(D.per.map(p => p[i]))}}, [0].concat(D.per.map((_, k) => 1 + k)));
+      l.textContent = "distance >= " + D.th[i].toFixed(3) + "  ·  jumps: " + names.map((nm, k) => nm + " " + D.n[i][k]).join(", ");
+    }}
+    const W = s.clientWidth, f = D.th.length > 1 ? i / (D.th.length - 1) : 0, half = l.offsetWidth / 2, x = 8 + f * (W - 16);
+    l.style.left = Math.min(Math.max(x, half), W - half) + "px";
+  }}
+  const nearest = t => {{ let b = 0; D.th.forEach((v, i) => {{ if (Math.abs(Math.log(v / t)) < Math.abs(Math.log(D.th[b] / t))) b = i; }}); return b; }};
+  s.addEventListener("input", () => {{ draw(+s.value); reportThreshold(D.th[+s.value]); }});
+  const t0 = initialThreshold();
+  s.value = t0 !== null ? nearest(t0) : {start};
+  draw(+s.value);
+  addEventListener("resize", () => draw(+s.value));
+}})();
+</script></body></html>"""
 
 
 def jump_phase(rates, threshold, title):
@@ -403,6 +642,7 @@ def jump_raster_page(panel, title):
   const S = () => D.sigmas[k];
   const thr = v => S().lo * Math.pow(S().hi / S().lo, v / 400);
   const pos = t => Math.round(400 * Math.log(t / S().lo) / Math.log(S().hi / S().lo));
+  {THRESHOLD_JS}
 
   // ── the trial-type filter: only jumps in trials of the ticked types are drawn ──
   const ttBox = document.getElementById(id + "_tt"), ttSum = document.getElementById(id + "_ts");
@@ -588,9 +828,11 @@ def jump_raster_page(panel, title):
     addEventListener("mousemove", move); addEventListener("mouseup", up);
   }});
 
-  ks.addEventListener("input", () => setSigma(+ks.value, true));
-  s.addEventListener("input", () => draw(thr(+s.value)));
+  ks.addEventListener("input", () => {{ setSigma(+ks.value, true); reportThreshold(thr(+s.value)); }});
+  s.addEventListener("input", () => {{ const t = thr(+s.value); draw(t); reportThreshold(t); }});
   setSigma(D.start, false);
+  const t0 = initialThreshold();                         // a threshold carried over by the viewer from another session
+  if (t0 !== null) {{ const t = Math.min(Math.max(t0, S().lo), S().hi); s.value = pos(t); draw(t); }}
   Plotly.Plots.resize(id);                                // fit the column it ended up in
 }})();
 </script>

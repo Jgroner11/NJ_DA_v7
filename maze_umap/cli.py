@@ -5,6 +5,7 @@
     list [what]                 labels, embeddings, views, layouts, sessions
     umap EMB... [--view V...]   embedding figures (EMB may hold {p} / {b}, e.g. patch_{p}_all)
     jumps EMB [--by LABEL...]   step distances, jump map on the maze, jumps per label value
+    jump-speed EMB              mean head speed around jumps vs around any step, threshold slider
     jump-raster EMB [--bins]    every jump on two-part warped trial time, one row per trial, sigma + threshold sliders
     pairs SOURCE [--compare S]  per-trial resampled paths and their pairwise distances
     warp EMB [--by LABEL]       mean time-warped trajectory per label value
@@ -19,6 +20,7 @@ Every command takes --session (default: all sessions in sessions.txt) and --bin.
 """
 
 import argparse
+from pathlib import Path
 import sys
 import time
 
@@ -118,6 +120,7 @@ def cmd_jumps(args):
     from .plots import analyses as ap
     from .plots.common import figure_path, save
     threshold = args.threshold if args.threshold is not None else config.params()['jumps']['threshold']
+    pages = []                                         # (session, label, out, title): bar pages, written once every session is done
     for s in _sessions(args):
         e = embed(s, args.embedding, sigma_bins=args.sigma, subsample=args.subsample)
         steps = jumps.step_table(e)
@@ -130,11 +133,78 @@ def cmd_jumps(args):
             summary.to_csv(figure_path(s, *out, f'by_{label}_{_suffix(s, args)}', suffix='.csv'), index=False)
             if label == 'graph_location':
                 save(ap.graph_jump_map(s, summary, title), figure_path(s, *out, f'by_{label}_{_suffix(s, args)}'))
-            else:
-                save(ap.jump_bars(summary, label, threshold, title), figure_path(s, *out, f'by_{label}_{_suffix(s, args)}'))
+            else:                                      # the distances behind the bars, so the page can recount them
+                floor, groups = jumps.group_distances(steps, s, label, threshold)
+                _save_groups(figure_path(s, *out, f'by_{label}_{_suffix(s, args)}', suffix='.npz'), floor, groups)
+                pages.append((s, label, out, title))
         rates = jumps.rate_by_phase(steps, s, threshold)
         rates.to_csv(figure_path(s, *out, f'phase_{_suffix(s, args)}', suffix='.csv'), index=False)
         save(ap.jump_phase(rates, threshold, title), figure_path(s, *out, f'phase_{_suffix(s, args)}'))
+    done = set()
+    for s, label, out, title in pages:                 # every session's saved distances, for the mean page
+        name = f'by_{label}_{_suffix(s, args)}'
+        by_session = {}
+        for info in config.sessions():
+            f = config.FIGURES / str(info.session) / Path(*out) / f'{name}.npz'
+            if f.exists():
+                by_session[info.session] = _load_groups(f)
+        path = figure_path(s, *out, name)
+        path.write_text(ap.jump_bars_page(by_session, s.info.session, label, threshold, title), encoding='utf-8')
+        print(f'  wrote {path.relative_to(config.ROOT)}')
+        if len(by_session) > 1 and (label, name) not in done:      # the mean over sessions: figures/all/..., once per figure
+            done.add((label, name))
+            path = config.FIGURES / 'all' / Path(*out) / f'{name}.html'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            mean_title = f'sessions {", ".join(map(str, by_session))} · {title.split(" · ", 1)[1]}'
+            path.write_text(ap.jump_bars_page(by_session, None, label, threshold, mean_title), encoding='utf-8')
+            print(f'  wrote {path.relative_to(config.ROOT)} (mean of sessions {", ".join(map(str, by_session))})')
+
+
+def _save_groups(path, floor, groups):
+    codes = list(groups)
+    np.savez(path, floor=floor, codes=np.array(codes), trials=np.array([groups[c]['trials'] for c in codes]),
+             seconds=np.array([groups[c]['seconds'] for c in codes]),
+             **{f'd{i}': groups[c]['distances'] for i, c in enumerate(codes)})
+
+
+def _load_groups(path):
+    z = np.load(path)
+    groups = {c.item(): dict(trials=int(n), seconds=float(sec), distances=z[f'd{i}'])
+              for i, (c, n, sec) in enumerate(zip(z['codes'], z['trials'], z['seconds']))}
+    return float(z['floor']), groups
+
+
+def cmd_jump_speed(args):
+    from .analyses import jumps, speed
+    from .embed import embed
+    from .plots import analyses as ap
+    from .plots.common import figure_path
+    threshold = args.threshold if args.threshold is not None else config.params()['jumps']['threshold']
+    for s in _sessions(args):
+        e = embed(s, args.embedding, sigma_bins=args.sigma, subsample=args.subsample)
+        t, v = speed.head_speed(s)
+        r = speed.around_jumps(jumps.step_table(e), s, t, v, window_s=args.window)
+        name = f'speed_{_suffix(s, args)}'
+        np.savez(figure_path(s, 'jumps', e.name, name, suffix='.npz'), **r)     # for the all-sessions page
+        path = figure_path(s, 'jumps', e.name, name)
+        path.write_text(ap.jump_speed_page({s.info.session: r}, threshold, f'session {s.info.session} · {e.name} · {_suffix(s, args)}'),
+                        encoding='utf-8')
+        print(f'  wrote {path.relative_to(config.ROOT)}')
+        last = (e.name, name, _suffix(s, args))
+    # the mean over every session that has this figure's .npz: figures/all/jumps/<embedding>/speed_<bin>ms.html
+    emb, name, suffix = last
+    by_session = {}
+    for info in config.sessions():
+        f = config.FIGURES / str(info.session) / 'jumps' / emb / f'{name}.npz'
+        if f.exists():
+            z = np.load(f)
+            by_session[info.session] = {k: z[k] for k in z.files}
+    if len(by_session) > 1:
+        path = config.FIGURES / 'all' / 'jumps' / emb / f'{name}.html'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(ap.jump_speed_page(by_session, threshold, f'sessions {", ".join(map(str, by_session))} · {emb} · {suffix}'),
+                        encoding='utf-8')
+        print(f'  wrote {path.relative_to(config.ROOT)} (mean of sessions {", ".join(map(str, by_session))})')
 
 
 def cmd_jump_raster(args):
@@ -425,6 +495,12 @@ def main(argv=None):
     p.add_argument('--by', nargs='+', default=['trial_type'], help='label(s) to count jumps by, e.g. trial_type graph_location')
     p.add_argument('--threshold', type=float)
     p.set_defaults(func=cmd_jumps)
+
+    p = common(sub.add_parser('jump-speed', help='mean head speed around jumps vs around any step, with a threshold slider'))
+    p.add_argument('embedding')
+    p.add_argument('--threshold', type=float, help='where the slider starts (default params jumps.threshold)')
+    p.add_argument('--window', type=float, default=3.0, help='seconds either side of the jump (default 3)')
+    p.set_defaults(func=cmd_jump_speed)
 
     p = sub.add_parser('jump-raster', help='jumps per trial on warped time (split at the mean reward), one page per bin size, with sigma and threshold sliders')
     p.add_argument('embedding')

@@ -23,7 +23,8 @@ from ..config import FIGURES, sessions
 SHOW = {'.html': 'html', '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.svg': 'image', '.mp4': 'video'}
 DATA = {'.csv', '.npz'}                         # not shown, but linked from the figure of the same name
 VIEWER = 'viewer.html'
-LINKS = 'links'                                 # figures/links/: small pages that open the viewer on one figure
+LINKS = 'links'
+ALL = 'all'          # figures/all/<same path>: a figure averaged over sessions, a session of its own here                                 # figures/links/: small pages that open the viewer on one figure
 
 # parts of a name that differ between sessions for the same kind of figure
 VARYING = [(re.compile(r'(?<![\d.])\d+s_\d+s(?=_)'), '<window>'),     # video time window: 0s_5014s
@@ -40,7 +41,7 @@ def family(stem):
 def scan(root=FIGURES):
     """One dict per viewable file below root: path (relative, '/'), session (or ''),
     folder (below the session), name, stem, family, kind, data (sibling data files), mtime."""
-    known = [str(s.session) for s in sessions()]
+    known = [str(s.session) for s in sessions()] + [ALL]
     files = [p for p in root.rglob('*') if p.is_file() and p.name != VIEWER
              and p.relative_to(root).parts[0] != LINKS]
     data = {}
@@ -70,6 +71,8 @@ def build(root=FIGURES, log=print):
     if len({s.subject_id for s in sessions()}) > 1:          # several mice: say whose session it is
         for o, s in zip(order, sessions()):
             o['label'] = f'{s.subject_id}/{s.session}'
+    if any(f['session'] == ALL for f in files):              # figures/all/: the mean over sessions, after them
+        order.append(dict(id=ALL, label='all', title='the mean over all sessions'))
     if any(not f['session'] for f in files):
         order.append(dict(id='', label='other', title='figures not inside a session folder'))
     path = root / VIEWER
@@ -144,6 +147,11 @@ const fams = new Map();                                   // family -> its files
 for (const f of D.files) { if (!fams.has(f.family)) fams.set(f.family, []); fams.get(f.family).push(f); }
 const famList = [...fams.keys()];
 let fam = null, sess = null, file = null, shown = [];
+const thrBy = {};                                         // figure -> the threshold last set on its slider
+addEventListener("message", e => {                        // a figure page reports its threshold slider
+  const f = $("view").querySelector("iframe");
+  if (f && e.source === f.contentWindow && e.data && e.data.maze_umap === "threshold" && fam) thrBy[fam] = e.data.value;
+});
 $("built").textContent = "list made " + D.built + " (rerun a command or `python -m maze_umap viewer` to refresh)";
 
 function label(family) { return family.split("/").pop(); }
@@ -196,7 +204,7 @@ function choose(k, wantSession, wantName) {
   // the figure itself
   const W = $("view"); W.replaceChildren();
   let el;
-  if (pick.kind === "html") { el = document.createElement("iframe"); el.src = pick.path; }
+  if (pick.kind === "html") { el = document.createElement("iframe"); el.src = pick.path + (k in thrBy ? "#thr=" + thrBy[k] : ""); }
   else if (pick.kind === "image") { el = document.createElement("img"); el.src = pick.path; }
   else { el = document.createElement("video"); el.src = pick.path; el.controls = true; el.preload = "metadata";
          if (keepTime) el.addEventListener("loadedmetadata", () => { el.currentTime = Math.min(keepTime, el.duration || keepTime); }, {once: true}); }
