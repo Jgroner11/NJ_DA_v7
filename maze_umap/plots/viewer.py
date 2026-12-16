@@ -135,7 +135,7 @@ PAGE = r"""<!doctype html>
   .keys { color: #999; font-size: 11px; padding: 0 10px 6px; }
 </style></head>
 <body>
-<div id="side"><input id="q" placeholder="filter (e.g. phase, 10ms, videos)" autocomplete="off">
+<div id="side"><input id="q" placeholder="filter (e.g. raster, 10ms, videos)" autocomplete="off">
   <div id="list"></div>
   <div class="keys">&larr; &rarr; session · &uarr; &darr; figure · keys work when the page outside the figure has focus<br><span id="built"></span></div></div>
 <div id="main"><div id="bar"><span id="sessions"></span><select id="variant" style="display: none"></select><span id="info"></span></div>

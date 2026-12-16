@@ -3,6 +3,9 @@
     bins    a pandas query on Session.bins choosing the rows the UMAP is fitted on
             (None: every bin). Any label is a column, e.g. 'correct and rewarded'.
     units   None (every unit) or 'value_selected' (assets/value_units/<date>.txt)
+    source  None (fit a UMAP) or 'lda:<field>': read the points from the session's
+            continuous LDA file instead (maze_umap/lda.py; 100 ms bins only), or
+            'lda-umap:<field>': a 2-D UMAP of that projection, smoothed first (params lda_umap)
 
 A name may hold {p} (a patch, 1-4) or {b} (a block number); the value is
 substituted into the selection, so 'patch_3_all' fits trial_patch == 3. Bin
@@ -21,6 +24,7 @@ class Embed:
     bins: str = None
     units: str = None
     doc: str = ''
+    source: str = None
 
 
 EMBEDDINGS = {
@@ -36,6 +40,12 @@ EMBEDDINGS = {
     'correct_patch_{p}': Embed('in_trial and correct and patch == {p}', doc='correct trials at patch p'),
     'incorrect':        Embed('in_trial and not correct', doc='every bin of incorrect trials, rewarded or not'),
     'value_units':      Embed(units='value_selected', doc='every bin, only the value-selected units'),
+    'lda_valuable':     Embed(source='lda:valuableLocation', doc='continuous LDA trained on which patch was valuable '
+                                                                 '(assets/lda; not a UMAP)'),
+    'lda_current':      Embed(source='lda:currentLocation', doc='continuous LDA trained on which patch the mouse was in '
+                                                                '(assets/lda; not a UMAP)'),
+    'lda_valuable_2d':  Embed(source='lda-umap:valuableLocation', doc='2-D UMAP of lda_valuable, smoothed first (params lda_umap)'),
+    'lda_current_2d':   Embed(source='lda-umap:currentLocation', doc='2-D UMAP of lda_current, smoothed first (params lda_umap)'),
 }
 
 
@@ -50,7 +60,7 @@ def resolve(name):
         if m:
             values = m.groupdict()
             return Embed(spec.bins.format(**values) if spec.bins else None, spec.units, spec.doc.format(**values)
-                         if '{' in spec.doc else spec.doc)
+                         if '{' in spec.doc else spec.doc, spec.source)
     raise KeyError(f'no embedding {name!r}; run `python -m maze_umap list embeddings`')
 
 

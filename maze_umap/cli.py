@@ -4,7 +4,9 @@
     check                       sanity-check labels and alignment
     list [what]                 labels, embeddings, views, layouts, sessions
     umap EMB... [--view V...]   embedding figures (EMB may hold {p} / {b}, e.g. patch_{p}_all)
+    behaviour                   every trial's port and rolling performance, one PNG per session
     jumps EMB [--by LABEL...]   step distances, jump map on the maze, jumps per label value
+    lda                         one 3D page per continuous LDA (+ a 2-D UMAP of it), colour by current / valuable patch / time
     jump-speed EMB              mean head speed around jumps vs around any step, threshold slider
     jump-raster EMB [--bins]    every jump on two-part warped trial time, one row per trial, sigma + threshold sliders
     pairs SOURCE [--compare S]  per-trial resampled paths and their pairwise distances
@@ -114,6 +116,19 @@ def _safe(text):
     return ''.join(c if c.isalnum() else '_' for c in text)[:40]
 
 
+def cmd_behaviour(args):
+    """figures/<session>/behaviour/trials.png: no embedding and no bin size involved."""
+    from .plots.behaviour import behaviour_figure
+    from .plots.common import figure_path
+    from .session import Session
+    for info in config.resolve_sessions(args.session):
+        s = Session(info.session)
+        fig, _, _ = behaviour_figure(s, 10, 4.5, 200, title=f'session {info.session} ({info.date}) · {len(s.trials)} trials')
+        path = figure_path(s, 'behaviour', 'trials', suffix='.png')
+        fig.savefig(path)
+        print(f'  wrote {path.relative_to(config.ROOT)}')
+
+
 def cmd_jumps(args):
     from .analyses import jumps
     from .embed import embed
@@ -137,9 +152,6 @@ def cmd_jumps(args):
                 floor, groups = jumps.group_distances(steps, s, label, threshold)
                 _save_groups(figure_path(s, *out, f'by_{label}_{_suffix(s, args)}', suffix='.npz'), floor, groups)
                 pages.append((s, label, out, title))
-        rates = jumps.rate_by_phase(steps, s, threshold)
-        rates.to_csv(figure_path(s, *out, f'phase_{_suffix(s, args)}', suffix='.csv'), index=False)
-        save(ap.jump_phase(rates, threshold, title), figure_path(s, *out, f'phase_{_suffix(s, args)}'))
     done = set()
     for s, label, out, title in pages:                 # every session's saved distances, for the mean page
         name = f'by_{label}_{_suffix(s, args)}'
@@ -172,6 +184,31 @@ def _load_groups(path):
     groups = {c.item(): dict(trials=int(n), seconds=float(sec), distances=z[f'd{i}'])
               for i, (c, n, sec) in enumerate(zip(z['codes'], z['trials'], z['seconds']))}
     return float(z['floor']), groups
+
+
+LDA_PAGES = {'valuable': 'lda_valuable', 'current': 'lda_current',      # page name -> embedding
+             'valuable_2d': 'lda_valuable_2d', 'current_2d': 'lda_current_2d'}
+LDA_COLOURS = [('current patch', 'current_patch'), ('valuable patch', 'block_patch'), ('time in session', 'session_minutes')]
+
+
+def cmd_lda(args):
+    """One page per continuous LDA (assets/lda) and session, with a dropdown for the colouring."""
+    from . import lda
+    from .embed import embed
+    from .plots import umap as uplot
+    from .plots.common import figure_path, save
+    from .session import Session
+    for info in config.resolve_sessions(args.session):
+        s = Session(info.session, bin_ms=100)                 # the LDA files are on 100 ms bins
+        if not lda.available(s):
+            print(f'  session {info.session}: no file {lda.path(s).relative_to(config.ROOT)}, skipped')
+            continue
+        for page, name in LDA_PAGES.items():
+            e = embed(s, name)
+            what = page.replace('_2d', '')
+            how = (f' · 2-D UMAP after {e.sigma_bins * 100:g} ms smoothing' if page.endswith('_2d') else '')
+            title = f'session {info.session} ({info.date}) · LDA trained on the {what} patch{how} · {e.mask.sum()} bins, 100 ms'
+            save(uplot.dropdown_figure(e, LDA_COLOURS, title), figure_path(s, 'lda', f'{page}_100ms'))
 
 
 def cmd_jump_speed(args):
@@ -490,11 +527,19 @@ def main(argv=None):
     p.add_argument('--skip-existing', action='store_true')
     p.set_defaults(func=cmd_umap)
 
+    p = sub.add_parser('behaviour', help="every trial's port and the rolling performance, one PNG per session")
+    p.add_argument('--session', nargs='+', default=None, help='session number(s), date(s) or "all" (default)')
+    p.set_defaults(func=cmd_behaviour)
+
     p = common(sub.add_parser('jumps', help='jump analysis'))
     p.add_argument('embedding')
     p.add_argument('--by', nargs='+', default=['trial_type'], help='label(s) to count jumps by, e.g. trial_type graph_location')
     p.add_argument('--threshold', type=float)
     p.set_defaults(func=cmd_jumps)
+
+    p = sub.add_parser('lda', help='one 3D page per continuous LDA (assets/lda), colour picked from a dropdown')
+    p.add_argument('--session', nargs='+', default=None, help='session number(s), date(s) or "all" (default)')
+    p.set_defaults(func=cmd_lda)
 
     p = common(sub.add_parser('jump-speed', help='mean head speed around jumps vs around any step, with a threshold slider'))
     p.add_argument('embedding')

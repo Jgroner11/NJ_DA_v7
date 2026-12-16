@@ -12,6 +12,12 @@ umap:
   metric: correlation
 min_bins_factor: 5     # a selection needs at least this many x n_neighbors bins
 
+# 2-D UMAPs of the continuous LDA projections (lda_valuable_2d, lda_current_2d).
+lda_umap:
+  sigma_bins: 5        # Gaussian smoothing of the projections first (500 ms at 100 ms bins), so the next bin is
+                       # mostly among a bin's neighbours; unsmoothed, a 100 ms step is twice the neighbour distance
+  umap: {n_components: 2, metric: euclidean}   # on top of umap: above; LDA distances are euclidean
+
 behaviour:
   reward_threshold_s: 0.0002   # a reward longer than this counts as rewarded
   discovery_rewards: 3         # a block's patch is discovered after this many correct rewarded trials

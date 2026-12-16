@@ -365,3 +365,46 @@ def graph_location(b, t, s):
 def graph_location_type(b, t, s):
     """'node' or 'edge' for graph_location."""
     return s.graph_location_per_bin()[1]
+
+
+def _graph_branch(node):
+    """('L', 0) for a NaviGraph node in the subtree under L10 ('L', 1 under L11, likewise R), None for
+    the roots L0 / R0. Names are side + level + index (L35, L411: level 4, index 11), and a node's
+    ancestor at level 1 has index >> (level - 1), so even nodes that never appear in an edge are placed."""
+    import re
+    m = re.fullmatch(r'([LR])(\d)(\d+)', node)
+    if not m or int(m.group(2)) < 1:
+        return None
+    level, index = int(m.group(2)), int(m.group(3))
+    return m.group(1), index >> (level - 1)
+
+
+@bin_label('category', names=PATCHES, colours=PATCH_COLOURS)
+def current_patch(b, t, s):
+    """The patch the mouse is in: the NaviGraph subtree its node or edge belongs to, below the first
+    branch point (L10, L11, R10, R11), 0 elsewhere (the roots L0 / R0, the corridors from them to the
+    branch points, the bridge between the halves, untracked). Which subtree is which patch is read
+    from the data: the patch of the ports the mouse is at while in it."""
+    import ast
+    loc = b.graph_location.to_numpy()
+    branch = []
+    for g in loc:
+        if not g:
+            branch.append(None)
+        elif g.startswith('('):                              # an edge: both ends must be below a branch point
+            ends = [_graph_branch(n) for n in ast.literal_eval(g)]
+            branch.append(ends[0] if ends[0] is not None and ends[0] == ends[1] else None)
+        else:
+            branch.append(_graph_branch(g))
+    out = np.zeros(len(b), int)
+    at = b.port_patch_at.to_numpy()
+    seen = {}
+    for br in set(x for x in branch if x is not None):
+        sel = np.array([x == br for x in branch])
+        ports = at[sel & (at > 0)]
+        if len(ports):
+            seen[br] = int(np.bincount(ports).argmax())
+            out[sel] = seen[br]
+    if len(set(seen.values())) != len(seen):
+        raise ValueError(f'current_patch: two NaviGraph branches map to the same patch: {seen}')
+    return out

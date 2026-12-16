@@ -102,6 +102,12 @@ python -m maze_umap umap full "patch_{p}_all" --skip-existing
 ```
 Without `--view`, it draws: `session_time`, `port`, `time_to_reward`, `trial_type`, `reward_cycle`, `correctness`, `valuable_patch`, `specific_valuable_patch`.
 
+### `behaviour`: ports and performance through the session
+```
+python -m maze_umap behaviour [--session S ...]
+```
+Writes `figures/<session>/behaviour/trials.png`, the figure the videos show as their behaviour panel, without the current-trial line. Top: one circle per trial at the port it ended at, filled if rewarded and open if not. Bottom: the percentage of the last 20 trials that ended at a correct port, and that were rewarded. Blocks are shaded in their rewarded ports' colour. It uses no neural data, so there is no bin size. The drawing code, shared with the videos, is `maze_umap/plots/behaviour.py`.
+
 ### `jumps`: jump analysis
 ```
 python -m maze_umap jumps EMBEDDING [--by LABEL ...] [--threshold T]
@@ -109,8 +115,6 @@ python -m maze_umap jumps EMBEDDING [--by LABEL ...] [--threshold T]
 Measures the UMAP distance from each bin to the next (only between neighbouring bins that are both in the embedding). Writes a histogram, a map of the big jumps at head position on the maze, and jump counts, jumps per trial and jumps per second for each value of every `--by` label (figure + CSV).
 
 The `by_<label>` pages have a **threshold slider** (logarithmic, starting at the threshold) that recounts the bars in the browser. When more than one session has a `by_<label>` page at that bin size, it also writes `figures/all/jumps/<embedding>/by_<label>_<bin>ms.html`: the same three charts averaged over those sessions, each session counting equally and drawn as a marker. Each label value's mean is over the sessions that have it. In the viewer it is the `all` button, after the sessions. The CSV is at the starting threshold. The `.npz` of the same name holds the step distances the page recounts from, so the mean page is rebuilt from every session's `.npz`; run all sessions together to keep it current.
-
-It also writes `phase_<bin>ms` (figure + CSV): the jump rate (jumps per second) through the trial. Top row: start → reward warped onto 0–1 (each trial's wait before the reward stretched to fit), then the seconds after the reward unwarped, since every trial ends a fixed ~2.1 s after it. Bottom row, as a check on the warp: unwarped seconds since the trial's start, and seconds relative to the reward. Each panel shows all trials and the trials with a short / long wait before the reward (split at the median). The rate in a bin is jumps divided by the time spent in it over all trials, so long trials don't count more just because their warped bins last longer; bins with under 5 s of data are left empty.
 
 ```powershell
 python -m maze_umap jumps full --session 26                                  # by trial type (default)
@@ -125,11 +129,11 @@ Default threshold: `jumps.threshold` in `params.yaml` (2).
 ```
 python -m maze_umap jump-speed EMBEDDING [--threshold T] [--window S]
 ```
-Writes `jumps/<embedding>/speed_<bin>ms.html`: the mean headstage speed (pixels/s, ± SEM over jumps) from `--window` seconds (3) before to after every in-trial jump, time 0 being the boundary between the jump's two bins. The dashed line is the session's mean speed over all in-trial time, for reference.
+Writes `jumps/<embedding>/speed_<bin>ms.html`: the mean headstage speed over jumps (pixels/s, ± SEM over trials: trials, not jumps, are the independent units, since jumps in one trial have overlapping windows) from `--window` seconds (3) before to after every in-trial jump, time 0 being the boundary between the jump's two bins. The dashed line is the session's mean speed over all in-trial time, for reference.
 
 The threshold slider steps through one fixed grid shared by every session (`speed.THRESHOLDS`: 121 values, log-spaced from 0.05 to 50), so a value means the same in each session and the viewer can carry it across sessions. A session's slider only offers the thresholds from the 90th percentile of its in-trial step distances up to the last one that leaves at least 10 jumps. The y axis stays fixed as the slider moves; it fits the thresholds with at least 30 jumps, so the noisiest high ones can run off the top.
 
-With more than one session, it also writes `figures/all/jumps/<embedding>/speed_<bin>ms.html` (the `all` button in the viewer): the mean over sessions of their speed curves, each session counting equally, with each session as a thin line and the dashed line at the mean of their mean speeds. Its slider only offers thresholds where every session has at least 10 jumps. It is built from the `speed_<bin>ms.npz` saved next to each session's page, so run all sessions together to keep it current.
+With more than one session, it also writes `figures/all/jumps/<embedding>/speed_<bin>ms.html` (the `all` button in the viewer): the mean over sessions of their speed curves, each session counting equally (no per-session lines), ± SEM over sessions (n = sessions, not jumps), with the dashed line at the mean of their mean speeds. Its slider only offers thresholds where every session has at least 10 jumps. It is built from the `speed_<bin>ms.npz` saved next to each session's page, so run all sessions together to keep it current.
 
 Speed comes from the 40 fps tracking, not the bins, so it is the same at every bin size: frames under `tracking.min_likelihood` are dropped, gaps over 0.25 s are not bridged, and x and y are smoothed with a 100 ms Gaussian before differentiating (`analyses/speed.py`).
 
@@ -287,7 +291,7 @@ It skips UMAP figures that already exist. It makes no videos.
 ```powershell
 python -m maze_umap viewer
 ```
-Open `figures/viewer.html` in a browser. On the left is every figure kind, grouped by folder, with the sessions that have it. Pick one and it shows on the right: HTML figures stay interactive, PNGs show as images and MP4s play. The session buttons (or ← / →) switch to the same figure in another session; sessions without it are greyed out. ↑ / ↓ move to the next figure in the list, and the filter box narrows the list (`phase 10ms`, `videos`). The keys work when the viewer, not the figure, has focus: click the bar or the list first. The bar links the file itself and any `.csv` of the same name.
+Open `figures/viewer.html` in a browser. On the left is every figure kind, grouped by folder, with the sessions that have it. Pick one and it shows on the right: HTML figures stay interactive, PNGs show as images and MP4s play. The session buttons (or ← / →) switch to the same figure in another session; sessions without it are greyed out. ↑ / ↓ move to the next figure in the list, and the filter box narrows the list (`raster 10ms`, `videos`). The keys work when the viewer, not the figure, has focus: click the bar or the list first. The bar links the file itself and any `.csv` of the same name.
 
 **Thresholds carry over.** On a page with a threshold slider (`jumps by_<label>`, `jump-raster`), move the slider and then switch session: the next session opens at the same value (clamped to its slider's range). Each figure keeps its own value, so the 10 ms raster's threshold doesn't move the 100 ms one. The value lasts until you reload the viewer.
 
@@ -320,6 +324,19 @@ Copies `figures/` to `drive_figures` in `params.yaml` (`G:/Shared drives/Finkels
 | `decision_region` | bins with the head in the decision region |
 | `correct` / `correct_patch_{p}` / `incorrect` | correct trials / correct trials at patch p / incorrect trials |
 | `value_units` | every bin, only the value-selected units (2026-05-17 only) |
+| `lda_valuable` / `lda_current` | not fitted: continuous LDA projections read from `assets/lda/` (see below; 100 ms bins, sessions that have a file) |
+| `lda_valuable_2d` / `lda_current_2d` | 2-D UMAP of those projections, smoothed 500 ms first (see below) |
+
+#### LDA embeddings
+`assets/lda/<subject>_<YYYY-MM-DD>_continuousLDA.mat` (e.g. `NPC4_2026-05-17_continuousLDA.mat`, made in MATLAB outside this package) holds one struct, `proj`: `timeSec` (bin centres, 0.05, 0.15, … s), `valuableLocation` and `currentLocation`, each bins × 3. They are two LDAs, trained on which patch was valuable (each block has its own rewarding patch, our `block_patch`) and on which patch the mouse was in; 4 patches give 3 discriminant axes, LD1–LD3. `maze_umap/lda.py` reads the file for a session by its subject and date and checks `timeSec` against the session's bins, so they only load at `--bin 100`. The page to look at is made by `lda`: one 3D page per LDA and session, `figures/<session>/lda/valuable_100ms.html` and `current_100ms.html`, with a dropdown to colour the points by **current patch** (`current_patch`), **valuable patch** (`block_patch`) or **time in session** (`session_minutes`). The axes are named and kept to scale, since LDA distances mean something, and each patch's centroid is a black-edged diamond. Sessions without a file are skipped; drop the file in `assets/lda/` and rerun.
+
+It also writes `valuable_2d_100ms.html` and `current_2d_100ms.html`, with the same dropdown: a 2-D UMAP of each projection (embeddings `lda_valuable_2d`, `lda_current_2d`). The projection is first smoothed in time with a Gaussian of `lda_umap.sigma_bins` (5 bins, 500 ms) and the UMAP uses euclidean distance (`lda_umap.umap` in `params.yaml`, on top of the usual `umap:` settings). Without the smoothing a 100 ms step in the LDA is about twice the distance to a bin's 40th neighbour, so the next bin is rarely its neighbour and trajectories in the 2-D map come out scattered; at 500 ms it is a neighbour about 85% of the time. The fit is cached in `cache/umap/` like the others.
+
+```powershell
+python -m maze_umap lda
+```
+
+`lda_valuable` / `lda_current` also work anywhere an embedding name does (`umap`, `jumps`, `jump-speed`, …) at `--bin 100`.
 
 Use a number in place of `{p}` / `{b}` (`patch_3_all`) or keep the braces to run all of them; quote names with braces in PowerShell (`"patch_{p}_all"`).
 
@@ -331,7 +348,9 @@ Any label name also works as a view.
 ### Labels (`--view`, `--by`, and inside `--only` / embedding queries)
 | Trial labels (copied to every bin of the trial) | Bin labels |
 |---|---|
-| `trial`, `port`, `patch`, `block`, `block_pair`, `block_patch`, `prev_block_patch`, `rewarded`, `reward_ms`, `large_reward`, `correct`, `correct_rewarded`, `post`, `perseveration`, `trial_type`, `reward_cycle`, `correctness`, `valuable_patch`, `specific_valuable_patch`, `specific_valuable_patch_post`, `reward_transition`, `alternation_depletion`, `trials_since_discovery`, `reward_time` | `time`, `in_trial`, `session_minutes`, `time_to_nearest_reward`, `time_to_trial_reward`, `head_x`, `head_y`, `port_at`, `port_patch_at`, `at_trial_port`, `in_decision_region`, `graph_location`, `graph_location_type` |
+| `trial`, `port`, `patch`, `block`, `block_pair`, `block_patch`, `prev_block_patch`, `rewarded`, `reward_ms`, `large_reward`, `correct`, `correct_rewarded`, `post`, `perseveration`, `trial_type`, `reward_cycle`, `correctness`, `valuable_patch`, `specific_valuable_patch`, `specific_valuable_patch_post`, `reward_transition`, `alternation_depletion`, `trials_since_discovery`, `reward_time` | `time`, `in_trial`, `session_minutes`, `time_to_nearest_reward`, `time_to_trial_reward`, `head_x`, `head_y`, `port_at`, `port_patch_at`, `current_patch`, `at_trial_port`, `in_decision_region`, `graph_location`, `graph_location_type` |
+
+`current_patch` is the patch the mouse is in, from the NaviGraph node or edge it is on: the maze is a binary tree, and each patch is one subtree below the first branch points (L10, L11, R10, R11); bins on the roots L0 / R0, the corridors from them and the bridge between the halves are 0. Which subtree is which patch is read from the ports the mouse visits in it.
 
 `python -m maze_umap list labels` describes each one; `LABELINGS.md` gives the full definitions and where v5/v6 used them.
 
@@ -344,10 +363,12 @@ Defaults for bin size, smoothing, UMAP parameters, the reward threshold, block l
 ## Where things go
 | Folder | Contents |
 |---|---|
+| `figures/<session>/lda/` | `valuable_100ms.html`, `current_100ms.html`, and their 2-D UMAPs `valuable_2d_100ms.html`, `current_2d_100ms.html` (`lda`) |
 | `figures/<session>/<embedding>/` | `<view>_<bin>ms.html`, `warp_by_<label>_<bin>ms.html` |
 | `figures/<session>/grids/` | side-by-side embeddings (`--grid`) |
 | `figures/<session>/sweeps/` | sigma / bin-size sweep pages and step-distance histograms |
-| `figures/<session>/jumps/<embedding>/` | `histogram`, `maze`, `by_<label>`, `phase` (`.html` + `.csv`) |
+| `figures/<session>/behaviour/` | `trials.png` (`behaviour`) |
+| `figures/<session>/jumps/<embedding>/` | `histogram`, `maze`, `by_<label>` (`.html` + `.csv`) |
 | `figures/<session>/pairs/` | distance matrices (`.npz`), heatmaps, comparisons, rank-disagreement `.csv` |
 | `figures/<session>/videos/` | `.mp4` videos and `--frame` stills |
 | `figures/viewer.html` | the figure viewer (`viewer`) |

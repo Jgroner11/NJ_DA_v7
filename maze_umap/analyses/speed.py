@@ -71,7 +71,11 @@ def mean_speed(session, t, v):
 
 
 def around_jumps(steps, session, t, v, window_s=3.0, min_jumps=10, floor_q=90):
-    """Mean and SEM of speed around in-trial jumps, at each of THRESHOLDS.
+    """Mean over in-trial jumps of the speed around them, and its SEM over trials, at each of THRESHOLDS.
+
+    The SEM takes trials, not jumps, as the independent units (cluster-robust): jumps in the same
+    trial have overlapping windows. With s the speed around a jump, m the mean over all N jumps and G trials,
+    SEM = sqrt(G / (G - 1) * sum over trials of (sum over the trial's jumps of (s - m))^2) / N.
 
     A jump's time is the boundary between its two bins. Rows for thresholds under the
     floor_q-th percentile of in-trial step distances, or leaving fewer than min_jumps
@@ -84,19 +88,29 @@ def around_jumps(steps, session, t, v, window_s=3.0, min_jumps=10, floor_q=90):
     d = big.distance.to_numpy()
     offsets, M = traces(big.time.to_numpy() + half_bin, t, v, window_s)
     ok = np.isfinite(M)
-    s1 = np.cumsum(np.where(ok, M, 0), axis=0)                      # row n-1: sums over the n largest jumps
-    s2 = np.cumsum(np.where(ok, M ** 2, 0), axis=0)
-    c = np.cumsum(ok, axis=0)
+    M = np.where(ok, M, 0)
+    trials, row = np.unique(big.trial.to_numpy(), return_inverse=True)
+    S = np.zeros((len(trials), len(offsets)))                       # per trial and offset: sum of speed over its jumps
+    C = np.zeros_like(S)                                            # ... and how many jumps have a speed there
     mean = np.full((len(THRESHOLDS), len(offsets)), np.nan)
     sem = mean.copy()
     n = np.array([int(np.sum(st.distance.to_numpy() >= th)) for th in THRESHOLDS])
-    for i, th in enumerate(THRESHOLDS):
+    n_trials = np.zeros(len(THRESHOLDS), int)                       # trials with a jump (0 in the NaN rows)
+    done = 0
+    for i in range(len(THRESHOLDS) - 1, -1, -1):                    # high to low, so each jump is added once
+        th = THRESHOLDS[i]
         k = int(np.sum(d >= th))
         if th < floor or k < min_jumps:
             continue
-        cnt = c[k - 1].astype(float)
-        m = s1[k - 1] / np.where(cnt > 0, cnt, np.nan)
-        var = s2[k - 1] / np.where(cnt > 0, cnt, np.nan) - m ** 2
+        np.add.at(S, row[done:k], M[done:k])
+        np.add.at(C, row[done:k], ok[done:k])
+        done = k
+        cnt = C.sum(axis=0)
+        cnt = np.where(cnt > 0, cnt, np.nan)
+        m = S.sum(axis=0) / cnt
+        g = (C > 0).sum(axis=0).astype(float)                       # trials with a speed at this offset
+        g = np.where(g > 1, g, np.nan)
         mean[i] = m
-        sem[i] = np.sqrt(np.maximum(var, 0) * cnt / np.maximum(cnt - 1, 1)) / np.sqrt(np.maximum(cnt, 1))
-    return dict(offsets=offsets, thresholds=THRESHOLDS, mean=mean, sem=sem, n=n, mean_speed=mean_speed(session, t, v))
+        sem[i] = np.sqrt(g / (g - 1) * ((S - m * C) ** 2).sum(axis=0)) / cnt
+        n_trials[i] = len(np.unique(row[:k]))
+    return dict(offsets=offsets, thresholds=THRESHOLDS, mean=mean, sem=sem, n=n, n_trials=n_trials, mean_speed=mean_speed(session, t, v))

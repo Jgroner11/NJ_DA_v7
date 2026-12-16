@@ -174,16 +174,13 @@ def jump_bars_page(by_session, current, label, threshold, title):
 </script></body></html>"""
 
 
-SESSION_LINE_COLOURS = ['#2b6cb0', '#38a169', '#d69e2e', '#805ad5', '#dd6b20', '#319795']
-
-
 def jump_speed_page(by_session, threshold, title):
     """HTML page: mean head speed around jumps, with a threshold slider and a dashed line at
     the mean in-trial speed.
 
     by_session: {session: r} from speed.around_jumps (all on speed.THRESHOLDS). One session:
-    its mean ± SEM over jumps. Several: the mean over sessions (each counting equally) in
-    red, each session as a thin line, and the dashed line at the mean of their mean speeds;
+    its mean over jumps ± SEM over trials. Several: the mean over sessions (each counting equally) in
+    red ± SEM over sessions, and the dashed line at the mean of their mean speeds;
     the slider then only offers thresholds every session has enough jumps at. The slider
     starts nearest threshold, or #thr=... from the viewer. The y axis stays put as it moves.
     """
@@ -205,32 +202,30 @@ def jump_speed_page(by_session, threshold, title):
         mean, sem = r['mean'][rows], r['sem'][rows]
         steady = r['n'][rows] >= 30                                         # y axis: thresholds with 30+ jumps, so a few noisy
         top = np.nanmax((mean + sem)[steady] if steady.any() else mean + sem)  # high ones don't squash the rest
-        data = dict(th=np.round(th, 4).tolist(), n=[[int(x)] for x in r['n'][rows]], mean=rnd(mean), sem=rnd(sem))
+        data = dict(th=np.round(th, 4).tolist(), n=[[int(x)] for x in r['n'][rows]], mean=rnd(mean), sem=rnd(sem),
+                    nt=[int(x) for x in r['n_trials'][rows]])
     else:
         per = np.array([r['mean'][rows] for r in rs])                     # session x threshold x offset
         mean = np.nanmean(per, axis=0)
+        sem = np.nanstd(per, axis=0, ddof=1) / np.sqrt(np.isfinite(per).sum(axis=0))    # over sessions, not jumps
         steady = np.min([r['n'][rows] for r in rs], axis=0) >= 30
-        top = np.nanmax(per[:, steady] if steady.any() else per)
-        data = dict(th=np.round(th, 4).tolist(), n=[[int(r['n'][i]) for r in rs] for i in rows], mean=rnd(mean),
-                    per=[rnd(p) for p in per])
+        top = np.nanmax((mean + sem)[steady] if steady.any() else mean + sem)
+        data = dict(th=np.round(th, 4).tolist(), n=[[int(r['n'][i]) for r in rs] for i in rows], mean=rnd(mean), sem=rnd(sem))
     speed = float(np.mean([r['mean_speed'] for r in rs]))
     top = max(top, speed) * 1.1
     start = int(np.argmin(np.abs(np.log(th / threshold))))
 
     fig = go.Figure()
+    fig.add_trace(go.Scatter(x=o + o[::-1], y=[0] * (2 * len(o)), mode='lines', fill='toself', fillcolor='rgba(203,24,29,0.2)',
+                             line=dict(width=0), hoverinfo='skip',
+                             name='± SEM over trials' if single else f'± SEM over sessions (n = {len(rs)})'))  # 0: SEM band
     if single:
-        fig.add_trace(go.Scatter(x=o + o[::-1], y=[0] * (2 * len(o)), fill='toself', fillcolor='rgba(203,24,29,0.2)',
-                                 line=dict(width=0), hoverinfo='skip', showlegend=False))        # 0: SEM band
-        fig.add_trace(go.Scatter(x=o, y=[0] * len(o), line=dict(color='#cb181d', width=2.5), name='jumps',
+        fig.add_trace(go.Scatter(x=o, y=[0] * len(o), line=dict(color='#cb181d', width=2.5), name='mean over jumps',
                                  hovertemplate='%{x:.2f} s<br>%{y:.1f} px/s<extra>jumps</extra>'))  # 1: mean
     else:
         fig.add_trace(go.Scatter(x=o, y=[0] * len(o), line=dict(color='#cb181d', width=3),
                                  name=f'mean of sessions {", ".join(names)}',
-                                 hovertemplate='%{x:.2f} s<br>%{y:.1f} px/s<extra>mean</extra>'))  # 0: mean
-        for k, nm in enumerate(names):                                                         # 1...: sessions
-            fig.add_trace(go.Scatter(x=o, y=[0] * len(o), name=f'session {nm}',
-                                     line=dict(color=SESSION_LINE_COLOURS[k % len(SESSION_LINE_COLOURS)], width=1.2),
-                                     opacity=0.7, hovertemplate=f'%{{x:.2f}} s<br>%{{y:.1f}} px/s<extra>session {nm}</extra>'))
+                                 hovertemplate='%{x:.2f} s<br>%{y:.1f} px/s<extra>mean</extra>'))  # 1: mean
     fig.add_hline(y=speed, line=dict(color='#555', dash='dash', width=1.5),
                   annotation_text=f'mean in-trial speed {speed:.0f} px/s', annotation_position='top left')
     fig.add_vline(x=0, line=dict(color='#222', dash='dot', width=1))
@@ -238,10 +233,10 @@ def jump_speed_page(by_session, threshold, title):
     fig.update_yaxes(title='head speed (pixels/s)', range=[0, top], gridcolor='#EEE')
     fig.update_layout(title=f'{title} · head speed around jumps', height=560, plot_bgcolor='white',
                       legend=dict(x=0.99, xanchor='right', y=0.01, yanchor='bottom'), margin=dict(t=70))
-    what = ('Red: mean headstage speed (± SEM over jumps) around every in-trial jump at or above the threshold'
+    what = ('Red: mean headstage speed (± SEM over trials) around every in-trial jump at or above the threshold'
             if single else
-            f'Red: the mean over sessions {", ".join(names)}, each counting equally, of their mean headstage speed around '
-            'in-trial jumps at or above the threshold; thin lines: each session. The slider only offers thresholds every '
+            f'Red: the mean (± SEM over sessions, n = {len(rs)}) of sessions {", ".join(names)}, each counting equally, of their mean headstage speed around '
+            'in-trial jumps at or above the threshold. The slider only offers thresholds every '
             'session has at least 10 jumps at')
     dashed = 'the mean speed over all in-trial time' if single else 'the mean of the sessions\' mean in-trial speeds'
     div = 'speed'
@@ -268,16 +263,11 @@ def jump_speed_page(by_session, threshold, title):
   {THRESHOLD_JS}
   const s = document.getElementById("s"), l = document.getElementById("l");
   function draw(i) {{
-    const m = D.mean[i];
-    if (D.sem) {{
-      const e = D.sem[i];
-      const up = m.map((v, j) => v === null ? null : v + e[j]), dn = m.map((v, j) => v === null ? null : v - e[j]);
-      Plotly.restyle(id, {{y: [up.concat(dn.slice().reverse()), m]}}, [0, 1]);
-      l.textContent = "distance >= " + D.th[i].toFixed(3) + "  ·  " + D.n[i][0] + " jumps";
-    }} else {{
-      Plotly.restyle(id, {{y: [m].concat(D.per.map(p => p[i]))}}, [0].concat(D.per.map((_, k) => 1 + k)));
-      l.textContent = "distance >= " + D.th[i].toFixed(3) + "  ·  jumps: " + names.map((nm, k) => nm + " " + D.n[i][k]).join(", ");
-    }}
+    const m = D.mean[i], e = D.sem[i];
+    const up = m.map((v, j) => v === null ? null : v + e[j]), dn = m.map((v, j) => v === null ? null : v - e[j]);
+    Plotly.restyle(id, {{y: [up.concat(dn.slice().reverse()), m]}}, [0, 1]);
+    l.textContent = "distance >= " + D.th[i].toFixed(3) + "  ·  " + (names.length === 1 ? D.n[i][0] + " jumps in " + D.nt[i] + " trials"
+      : "jumps: " + names.map((nm, k) => nm + " " + D.n[i][k]).join(", "));
     const W = s.clientWidth, f = D.th.length > 1 ? i / (D.th.length - 1) : 0, half = l.offsetWidth / 2, x = 8 + f * (W - 16);
     l.style.left = Math.min(Math.max(x, half), W - half) + "px";
   }}
@@ -289,44 +279,6 @@ def jump_speed_page(by_session, threshold, title):
   addEventListener("resize", () => draw(+s.value));
 }})();
 </script></body></html>"""
-
-
-def jump_phase(rates, threshold, title):
-    """jumps.rate_by_phase's table: jump rate through the trial, warped (top) and unwarped (bottom)."""
-    fig = make_subplots(rows=2, cols=2, column_widths=[0.68, 0.32], shared_yaxes='all',
-                        horizontal_spacing=0.04, vertical_spacing=0.16,
-                        subplot_titles=["start → reward, warped: each trial's wait stretched to 0–1",
-                                        'after reward (s), unwarped',
-                                        'since trial start (s), unwarped',
-                                        'relative to reward (s), unwarped'])
-    colours = ['#333333', '#2E86AB', '#E07A1F']
-    where = {'warped': (1, 1), 'post': (1, 2), 'start': (2, 1), 'reward': (2, 2)}
-    for k, group in enumerate(rates.group.unique()):
-        c = colours[k % len(colours)]
-        for part, (row, col) in where.items():
-            r = rates[(rates.part == part) & (rates.group == group)]
-            n = int(r.trials.iloc[0]) if len(r) else 0
-            if group == rates.group.iloc[0]:            # a Poisson band for all trials only
-                fig.add_trace(go.Scatter(x=np.r_[r.x, r.x[::-1]],
-                                         y=np.r_[r.jumps_per_second + r.stderr, (r.jumps_per_second - r.stderr)[::-1]],
-                                         fill='toself', fillcolor='rgba(51,51,51,0.12)', line=dict(width=0),
-                                         hoverinfo='skip', showlegend=False), row=row, col=col)
-            fig.add_trace(go.Scatter(
-                x=r.x, y=r.jumps_per_second, mode='lines+markers', line=dict(color=c, width=2), marker=dict(size=4),
-                name=f'{group} ({n} trials)', legendgroup=group, showlegend=part == 'warped',
-                customdata=np.c_[r.lo, r.hi, r.jumps, r.seconds],
-                hovertemplate='%{customdata[0]:.2f}–%{customdata[1]:.2f}: %{y:.3f} jumps/s<br>'
-                              '%{customdata[2]} jumps in %{customdata[3]:.0f} s<extra>' + group + '</extra>'),
-                row=row, col=col)
-    fig.add_vline(x=0, line_dash='dot', line_color='#D62728', row=2, col=2)
-    fig.update_xaxes(title_text='phase (0 = trial start, 1 = reward)', range=[0, 1], row=1, col=1)
-    fig.update_xaxes(title_text='seconds after reward', row=1, col=2)
-    fig.update_xaxes(title_text='seconds since trial start', row=2, col=1)
-    fig.update_xaxes(title_text='seconds from reward (red: reward)', row=2, col=2)
-    fig.update_yaxes(title_text='jumps per second', col=1)
-    fig.update_layout(title=f'{title} · jump rate (distance >= {threshold}) through the trial', height=850,
-                      legend=dict(orientation='h', y=-0.08))
-    return fig
 
 
 def graph_jump_map(session, summary, title):
