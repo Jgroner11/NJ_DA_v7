@@ -9,6 +9,8 @@
     lda                         one 3D page per continuous LDA (+ a 2-D UMAP of it), colour by current / valuable patch / time
     jump-speed EMB              mean head speed around jumps vs around any step, threshold slider
     jump-raster EMB [--bins]    every jump on two-part warped trial time, one row per trial, sigma + threshold sliders
+    onset-umap-speed EMB        mean UMAP trajectory speed around movement onsets, per session and averaged
+    umap-vs-head-speed EMB      mean UMAP trajectory speed in each head-speed bin, per session and averaged
     pairs SOURCE [--compare S]  per-trial resampled paths and their pairwise distances
     warp EMB [--by LABEL]       mean time-warped trajectory per label value
     video LAYOUT [...]          an mp4 (or --frame PNG) from a layout of panels
@@ -221,14 +223,14 @@ def cmd_jump_speed(args):
         e = embed(s, args.embedding, sigma_bins=args.sigma, subsample=args.subsample)
         t, v = speed.head_speed(s)
         r = speed.around_jumps(jumps.step_table(e), s, t, v, window_s=args.window)
-        name = f'speed_{_suffix(s, args)}'
+        name = f'head_speed_around_jumps_{_suffix(s, args)}'
         np.savez(figure_path(s, 'jumps', e.name, name, suffix='.npz'), **r)     # for the all-sessions page
         path = figure_path(s, 'jumps', e.name, name)
         path.write_text(ap.jump_speed_page({s.info.session: r}, threshold, f'session {s.info.session} · {e.name} · {_suffix(s, args)}'),
                         encoding='utf-8')
         print(f'  wrote {path.relative_to(config.ROOT)}')
         last = (e.name, name, _suffix(s, args))
-    # the mean over every session that has this figure's .npz: figures/all/jumps/<embedding>/speed_<bin>ms.html
+    # the mean over every session that has this figure's .npz: figures/all/jumps/<embedding>/head_speed_around_jumps_<bin>ms.html
     emb, name, suffix = last
     by_session = {}
     for info in config.sessions():
@@ -242,6 +244,61 @@ def cmd_jump_speed(args):
         path.write_text(ap.jump_speed_page(by_session, threshold, f'sessions {", ".join(map(str, by_session))} · {emb} · {suffix}'),
                         encoding='utf-8')
         print(f'  wrote {path.relative_to(config.ROOT)} (mean of sessions {", ".join(map(str, by_session))})')
+
+
+def cmd_onset_umap_speed(args):
+    from .analyses import jumps, onset
+    from .embed import embed
+    from .plots import analyses as ap
+    from .plots.common import figure_path, save
+    for s in _sessions(args):
+        e = embed(s, args.embedding, sigma_bins=args.sigma, subsample=args.subsample)
+        r = onset.umap_speed_around(jumps.step_table(e), s, onset.detect(s)['onsets'], window_s=args.window)
+        name = f'umap_speed_around_onsets_{_suffix(s, args)}'
+        np.savez(figure_path(s, 'jumps', e.name, name, suffix='.npz'), **r)    # for the all-sessions page
+        save(ap.onset_umap_speed_figure({s.info.session: r}, f'session {s.info.session} · {e.name} · {_suffix(s, args)}'),
+             figure_path(s, 'jumps', e.name, name))
+        last = (e.name, name, _suffix(s, args))
+    # the mean over every session that has this figure's .npz: figures/all/jumps/<embedding>/umap_speed_around_onsets_<bin>ms.html
+    emb, name, suffix = last
+    by_session = {}
+    for info in config.sessions():
+        f = config.FIGURES / str(info.session) / 'jumps' / emb / f'{name}.npz'
+        if f.exists():
+            z = np.load(f)
+            by_session[info.session] = {k: z[k] for k in z.files}
+    if len(by_session) > 1:
+        path = config.FIGURES / 'all' / 'jumps' / emb / f'{name}.html'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save(ap.onset_umap_speed_figure(by_session, f'sessions {", ".join(map(str, by_session))} · {emb} · {suffix}'), path)
+
+
+def cmd_umap_vs_head_speed(args):
+    from .analyses import jumps, speed
+    from .embed import embed
+    from .plots import analyses as ap
+    from .plots.common import figure_path, save
+    edges = np.arange(0, args.max + args.width / 2, args.width)
+    for s in _sessions(args):
+        e = embed(s, args.embedding, sigma_bins=args.sigma, subsample=args.subsample)
+        r = speed.umap_by_head_speed(jumps.step_table(e), s, edges)
+        name = f'umap_speed_by_head_speed_{_suffix(s, args)}'
+        np.savez(figure_path(s, 'jumps', e.name, name, suffix='.npz'), **r)    # for the all-sessions page
+        save(ap.umap_by_head_speed_figure({s.info.session: r}, f'session {s.info.session} · {e.name} · {_suffix(s, args)}'),
+             figure_path(s, 'jumps', e.name, name))
+        last = (e.name, name, _suffix(s, args))
+    # the mean over every session that has this figure's .npz: figures/all/jumps/<embedding>/umap_speed_by_head_speed_<bin>ms.html
+    emb, name, suffix = last
+    by_session = {}
+    for info in config.sessions():
+        f = config.FIGURES / str(info.session) / 'jumps' / emb / f'{name}.npz'
+        if f.exists():
+            z = np.load(f)
+            by_session[info.session] = {k: z[k] for k in z.files}
+    if len(by_session) > 1:
+        path = config.FIGURES / 'all' / 'jumps' / emb / f'{name}.html'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save(ap.umap_by_head_speed_figure(by_session, f'sessions {", ".join(map(str, by_session))} · {emb} · {suffix}'), path)
 
 
 def cmd_jump_raster(args):
@@ -546,6 +603,17 @@ def main(argv=None):
     p.add_argument('--threshold', type=float, help='where the slider starts (default params jumps.threshold)')
     p.add_argument('--window', type=float, default=3.0, help='seconds either side of the jump (default 3)')
     p.set_defaults(func=cmd_jump_speed)
+
+    p = common(sub.add_parser('onset-umap-speed', help='mean UMAP trajectory speed around movement onsets'))
+    p.add_argument('embedding')
+    p.add_argument('--window', type=float, default=3.0, help='seconds either side of the onset (default 3)')
+    p.set_defaults(func=cmd_onset_umap_speed)
+
+    p = common(sub.add_parser('umap-vs-head-speed', help='mean UMAP trajectory speed in each head-speed bin'))
+    p.add_argument('embedding')
+    p.add_argument('--width', type=float, default=10.0, help='head-speed bin width, pixels/s (default 10)')
+    p.add_argument('--max', type=float, default=300.0, help='last bin edge, pixels/s (default 300)')
+    p.set_defaults(func=cmd_umap_vs_head_speed)
 
     p = sub.add_parser('jump-raster', help='jumps per trial on warped time (split at the mean reward), one page per bin size, with sigma and threshold sliders')
     p.add_argument('embedding')

@@ -53,7 +53,7 @@ Each trial gets one code, which is copied to every bin of that trial. Bins betwe
 
 | Label | Definition | DataJoint source | Used in |
 |---|---|---|---|
-| **Head position** | Headstage x, y, interpolated onto bin centres through frames with likelihood ≥ 0.9. NaN between trials. | `TRACKING.VideoBodypartTrajectTrialRaw` (`headstage`) | v5 `head_positions.csv`, v6 `head_x/head_y` (maze panel, distance on maze) |
+| **Head position** | Headstage x, y, interpolated onto bin centres through frames with likelihood ≥ 0.85. NaN between trials. | `TRACKING.VideoBodypartTrajectTrialRaw` (`headstage`) | v5 `head_positions.csv`, v6 `head_x/head_y` (maze panel, distance on maze) |
 | **Port the mouse is at** | 1–8 if the head is within 10 px of that port's centre, otherwise 0. Port centres are worked out per session as the mean head position at reward time over every trial at that port. | head position + `Reward` | v5 `port_ids.csv`, v6 `port_per_bin`, `umap_port` |
 | **Port patch location** | The patch of the port the mouse is at. | derived | v6 `umap_port_patch_location` |
 | **At own trial's port** | 1 where the port the mouse is at equals the trial's own port. Drives v6's `at_port/` plots, which colour only these bins. | derived | v5 `at_trial_port.csv`, v6 `at_trial_port` |

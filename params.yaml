@@ -26,12 +26,24 @@ behaviour:
 
 tracking:
   bodyparts: [headstage]       # fetched from DataJoint (VideoBodypartTrajectTrialRaw)
-  min_likelihood: 0.9          # frames below this are dropped before interpolation
+  min_likelihood: 0.85         # frames below this are dropped before interpolation
   port_threshold_px: 10        # a bin is "at" a port within this many pixels of its centre
   decision_region_y: [260, 600]  # pixel rows bounding the decision region
 
 jumps:
   threshold: 2                 # UMAP step distance counted as a jump
+
+speed:
+  clean:                       # analyses/speed.py clean_speed: the 100 ms Gaussian speed, plus
+    max_gap_s: 1.0             # gaps in the tracking up to this long are interpolated (head_speed: 0.25)
+    glitch_px: 15              # a frame further than this from the median position of its neighbours is dropped
+    glitch_window: 9           # ... the neighbours being this many usable frames centred on it
+
+movement_onset:                # analyses/onset.py, on the clean speed (speed.clean): label moving / not moving, onsets at the switches
+  threshold: 20                # px/s: moving at or above this
+  min_pause_s: 0.2             # a shorter pause between two movements is counted as moving
+  min_move_s: 0.8              # a shorter movement (after joining across short pauses) is counted as not moving
+  color: '#1A9850'
 
 pairs:
   path_points: 100             # points each trial's path is resampled onto

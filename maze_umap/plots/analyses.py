@@ -281,6 +281,72 @@ def jump_speed_page(by_session, threshold, title):
 </script></body></html>"""
 
 
+def onset_umap_speed_figure(by_session, title):
+    """Mean UMAP speed around movement onsets. by_session: {session: r} from onset.umap_speed_around.
+    One session: mean over onsets ± SEM over trials. Several: the mean of the sessions' curves (each
+    counting equally) ± SEM over sessions. Dashed: the mean in-trial UMAP speed (mean over sessions)."""
+    names = [str(k) for k in by_session]
+    rs = list(by_session.values())
+    o = rs[0]['offsets']
+    if len(rs) == 1:
+        mean, sem = rs[0]['mean'], rs[0]['sem']
+        band, line = '± SEM over trials', f'mean over {int(rs[0]["n"])} onsets in {int(rs[0]["n_trials"])} trials'
+    else:
+        per = np.array([r['mean'] for r in rs])
+        mean = np.nanmean(per, axis=0)
+        sem = np.nanstd(per, axis=0, ddof=1) / np.sqrt(np.isfinite(per).sum(axis=0))
+        band = f'± SEM over sessions (n = {len(rs)})'
+        line = 'mean of sessions ' + ', '.join(f'{k} ({int(r["n"])} onsets)' for k, r in zip(names, rs))
+    level = float(np.mean([r['mean_speed'] for r in rs]))
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=np.r_[o, o[::-1]], y=np.r_[mean + sem, (mean - sem)[::-1]], mode='lines', fill='toself',
+                             fillcolor='rgba(33,102,172,0.2)', line=dict(width=0), hoverinfo='skip', name=band))
+    fig.add_trace(go.Scatter(x=o, y=mean, line=dict(color='#2166AC', width=2.5), name=line,
+                             hovertemplate='%{x:.2f} s<br>%{y:.2f} /s<extra></extra>'))
+    fig.add_hline(y=level, line=dict(color='#555', dash='dash', width=1.5),
+                  annotation_text=f'mean in-trial UMAP speed {level:.2f} /s', annotation_position='top left')
+    fig.add_vline(x=0, line=dict(color='#222', dash='dot', width=1))
+    fig.update_xaxes(title='time from movement onset (s)', zeroline=False, gridcolor='#EEE')
+    fig.update_yaxes(title='UMAP trajectory speed (embedding distance / s)', rangemode='tozero', gridcolor='#EEE')
+    fig.update_layout(title=f'{title} · UMAP speed around movement onsets', height=560, plot_bgcolor='white',
+                      legend=dict(x=0.99, xanchor='right', y=0.01, yanchor='bottom'), margin=dict(t=70))
+    return fig
+
+
+def umap_by_head_speed_figure(by_session, title):
+    """Mean UMAP speed in each head-speed bin. by_session: {session: r} from speed.umap_by_head_speed.
+    One session: mean over steps ± SEM over trials. Several: the mean of the sessions' means ± SEM over
+    sessions, only in bins every session has."""
+    names = [str(k) for k in by_session]
+    rs = list(by_session.values())
+    x = rs[0]['centres']
+    if len(rs) == 1:
+        mean, sem = rs[0]['mean'], rs[0]['sem']
+        band, line = '± SEM over trials', f'mean over steps, session {names[0]}'
+        hover = [f'{int(a)} steps, {int(b)} trials' for a, b in zip(rs[0]['n'], rs[0]['n_trials'])]
+    else:
+        per = np.array([r['mean'] for r in rs])
+        every = np.isfinite(per).all(axis=0)
+        mean = np.where(every, per.mean(axis=0), np.nan)
+        sem = np.where(every, per.std(axis=0, ddof=1) / np.sqrt(len(rs)), np.nan)
+        band, line = f'± SEM over sessions (n = {len(rs)})', f'mean of sessions {", ".join(names)}'
+        hover = [', '.join(f'{k}: {int(r["n"][i])}' for k, r in zip(names, rs)) + ' steps' for i in range(len(x))]
+    ok = np.isfinite(mean)
+    xs, m, e = x[ok], mean[ok], sem[ok]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=np.r_[xs, xs[::-1]], y=np.r_[m + e, (m - e)[::-1]], mode='lines', fill='toself',
+                             fillcolor='rgba(33,102,172,0.2)', line=dict(width=0), hoverinfo='skip', name=band))
+    fig.add_trace(go.Scatter(x=xs, y=m, mode='lines+markers', line=dict(color='#2166AC', width=2.5), marker=dict(size=6),
+                             name=line, text=np.array(hover)[ok],
+                             hovertemplate='%{x:.0f} px/s<br>%{y:.2f} /s<br>%{text}<extra></extra>'))
+    w = float(np.diff(rs[0]['edges'])[0])
+    fig.update_xaxes(title=f'head speed (pixels/s, {w:g} px/s bins)', gridcolor='#EEE', rangemode='tozero')
+    fig.update_yaxes(title='UMAP trajectory speed (embedding distance / s)', rangemode='tozero', gridcolor='#EEE')
+    fig.update_layout(title=f'{title} · UMAP speed by head speed', height=560, plot_bgcolor='white',
+                      legend=dict(x=0.99, xanchor='right', y=0.01, yanchor='bottom'), margin=dict(t=70))
+    return fig
+
+
 def graph_jump_map(session, summary, title):
     """Jumps per NaviGraph location, drawn at each location's median head position."""
     b = session.bins[(session.bins.graph_location != '') & session.bins.head_x.notna()]

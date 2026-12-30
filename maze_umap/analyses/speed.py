@@ -1,12 +1,15 @@
 """Head speed, and the mean speed around jumps.
 
     t, v = head_speed(session)                          speed on a regular grid, pixels per second
+    t, v = clean_speed(session)                         the same with glitches removed and gaps up to 1 s bridged
     r = around_jumps(steps, session, t, v)              mean speed around jumps, at every threshold
+    r = umap_by_head_speed(steps, session, edges)       mean UMAP speed in each head-speed bin, SEM over trials
 
 Speed comes from the headstage tracking (40 fps), not from the bins, so it is the
 same for every bin size: frames under tracking.min_likelihood are dropped, x and y
 are put on a regular grid (frames more than max_gap_s apart are not joined), smoothed
-with a Gaussian of sigma_s, and differentiated.
+with a Gaussian of sigma_s, and differentiated. clean_speed also drops glitches (frames that jump
+more than glitch_px from their neighbours) and bridges gaps up to params speed.clean.max_gap_s.
 """
 
 import numpy as np
@@ -29,12 +32,25 @@ def _smooth(x, sigma):
 
 def head_speed(session, dt=0.025, sigma_s=0.1, max_gap_s=0.25):
     """(times, speed): headstage speed in pixels per second every dt seconds through the session."""
-    p = session.pose[session.pose.bodypart_name == 'headstage']
-    p = p[p.trial.isin(session.trials.trial)]
-    ft = session.frame_times(p)
-    good = (p.traj_likelihood.to_numpy() >= params()['tracking']['min_likelihood']) & np.isfinite(ft)
-    order = np.argsort(ft[good])
-    ft, x, y = ft[good][order], p.traj_x.to_numpy()[good][order], p.traj_y.to_numpy()[good][order]
+    return _track(session, dt, sigma_s, max_gap_s)
+
+
+def clean_speed(session, dt=0.025, sigma_s=0.1):
+    """(times, speed): head_speed with tracking glitches removed and longer gaps bridged
+    (params speed.clean: max_gap_s, glitch_px, glitch_window)."""
+    c = params()['speed']['clean']
+    return _track(session, dt, sigma_s, c['max_gap_s'], c['glitch_px'], c['glitch_window'])
+
+
+def _track(session, dt, sigma_s, max_gap_s, glitch_px=None, glitch_window=9):
+    """(t, speed) on a grid every dt: frames under tracking.min_likelihood dropped (and, given
+    glitch_px, glitches), x and y interpolated across gaps up to max_gap_s (longer gaps left NaN),
+    smoothed with a Gaussian of sigma_s, and differentiated."""
+    ft, x, y, L = _frames(session)
+    good = L >= params()['tracking']['min_likelihood']
+    if glitch_px is not None:
+        good &= ~glitches(x, y, good, glitch_window, glitch_px)
+    ft, x, y = ft[good], x[good], y[good]
     t = np.arange(ft[0], ft[-1], dt)
     i = np.clip(np.searchsorted(ft, t), 1, len(ft) - 1)
     near = np.minimum(np.abs(ft[i] - t), np.abs(ft[i - 1] - t))
@@ -45,6 +61,32 @@ def head_speed(session, dt=0.025, sigma_s=0.1, max_gap_s=0.25):
     gx, gy = _smooth(gx, sigma_s / dt), _smooth(gy, sigma_s / dt)
     v = np.hypot(np.gradient(gx), np.gradient(gy)) / dt
     return t, v
+
+
+def _frames(session):
+    """Headstage frames in time order: (times, x, y, likelihood), every frame kept."""
+    p = session.pose[session.pose.bodypart_name == 'headstage']
+    p = p[p.trial.isin(session.trials.trial)]
+    ft = session.frame_times(p)
+    ok = np.isfinite(ft)
+    order = np.argsort(ft[ok])
+    return (ft[ok][order], p.traj_x.to_numpy()[ok][order], p.traj_y.to_numpy()[ok][order],
+            p.traj_likelihood.to_numpy()[ok][order])
+
+
+def glitches(x, y, use, window=9, max_px=15.0):
+    """Frames (among `use`) that jump away from their neighbours: further than max_px from the median
+    position of the `window` usable frames around them. A straight or gently curving path, however
+    fast, stays close to its running median, so only brief jumps to a wrong spot are caught."""
+    from numpy.lib.stride_tricks import sliding_window_view
+    idx = np.flatnonzero(use)
+    half = window // 2
+    pad = lambda a: np.r_[np.full(half, np.nan), a, np.full(half, np.nan)]
+    mx = np.nanmedian(sliding_window_view(pad(x[idx]), window), axis=1)
+    my = np.nanmedian(sliding_window_view(pad(y[idx]), window), axis=1)
+    out = np.zeros(len(x), bool)
+    out[idx] = np.hypot(x[idx] - mx, y[idx] - my) > max_px
+    return out
 
 
 def traces(times, t, v, window_s):
@@ -60,6 +102,44 @@ def traces(times, t, v, window_s):
 # Every session's curves are kept at these thresholds, so the same raw value means the same
 # thing in every session and the all-sessions page can average them.
 THRESHOLDS = np.geomspace(0.05, 50, 121)
+
+
+def umap_by_head_speed(steps, session, edges, min_trials=10, samples=5):
+    """Mean UMAP speed (embedding distance / bin length) of the in-trial steps in each head-speed bin
+    (edges, pixels/s), and its SEM over trials.
+
+    A step runs from its first bin's centre to the next one's; its head speed is the mean clean speed
+    (clean_speed) at `samples` evenly spaced times across that interval (linear interpolation), and the
+    step is left out if any of them is missing or it is past the last edge. The SEM is cluster-robust with
+    trials as the units (as around_jumps): with y the UMAP speeds in a bin, m their mean, N their number
+    and G the trials they come from, SEM = sqrt(G / (G - 1) * sum over trials of (sum of the trial's (y - m))^2) / N.
+    Bins with points from fewer than min_trials trials are NaN (n is still counted).
+    """
+    import pandas as pd
+    dt = session.bin_ms / 1000
+    st = steps[steps.in_trial]
+    th, vh = clean_speed(session)
+    at = st.time.to_numpy()[:, None] + np.linspace(0, dt, samples)[None, :]
+    x = np.interp(at, th, vh, left=np.nan, right=np.nan)
+    x = np.where(np.isnan(x).any(axis=1), np.nan, x.mean(axis=1))
+    y = st.distance.to_numpy() / dt
+    k = np.digitize(x, edges) - 1                                    # bin index; -1 below, len(edges)-1 past the end
+    keep = np.isfinite(x) & (k >= 0) & (k < len(edges) - 1)
+    d = pd.DataFrame(dict(k=k[keep], trial=st.trial.to_numpy()[keep], y=y[keep]))
+    nb = len(edges) - 1
+    n = np.bincount(d.k, minlength=nb)
+    mean = np.bincount(d.k, weights=d.y, minlength=nb) / np.where(n > 0, n, np.nan)
+    per = d.groupby(['k', 'trial']).y.agg(['sum', 'size']).reset_index()     # per bin and trial: sum of y, count
+    per['dev'] = per['sum'] - per['size'] * mean[per.k]
+    g = np.bincount(per.k, minlength=nb).astype(float)                       # trials in each bin
+    ss = np.bincount(per.k, weights=per.dev ** 2, minlength=nb)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        sem = np.sqrt(g / (g - 1) * ss) / n
+    bad = g < max(min_trials, 2)
+    mean[bad] = np.nan
+    sem[bad] = np.nan
+    return dict(edges=np.asarray(edges, float), centres=(np.asarray(edges[:-1]) + np.asarray(edges[1:])) / 2,
+                mean=mean, sem=sem, n=n, n_trials=g.astype(int))
 
 
 def mean_speed(session, t, v):

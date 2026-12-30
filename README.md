@@ -129,17 +129,39 @@ Default threshold: `jumps.threshold` in `params.yaml` (2).
 ```
 python -m maze_umap jump-speed EMBEDDING [--threshold T] [--window S]
 ```
-Writes `jumps/<embedding>/speed_<bin>ms.html`: the mean headstage speed over jumps (pixels/s, ± SEM over trials: trials, not jumps, are the independent units, since jumps in one trial have overlapping windows) from `--window` seconds (3) before to after every in-trial jump, time 0 being the boundary between the jump's two bins. The dashed line is the session's mean speed over all in-trial time, for reference.
+Writes `jumps/<embedding>/head_speed_around_jumps_<bin>ms.html`: the mean headstage speed over jumps (pixels/s, ± SEM over trials: trials, not jumps, are the independent units, since jumps in one trial have overlapping windows) from `--window` seconds (3) before to after every in-trial jump, time 0 being the boundary between the jump's two bins. The dashed line is the session's mean speed over all in-trial time, for reference.
 
 The threshold slider steps through one fixed grid shared by every session (`speed.THRESHOLDS`: 121 values, log-spaced from 0.05 to 50), so a value means the same in each session and the viewer can carry it across sessions. A session's slider only offers the thresholds from the 90th percentile of its in-trial step distances up to the last one that leaves at least 10 jumps. The y axis stays fixed as the slider moves; it fits the thresholds with at least 30 jumps, so the noisiest high ones can run off the top.
 
-With more than one session, it also writes `figures/all/jumps/<embedding>/speed_<bin>ms.html` (the `all` button in the viewer): the mean over sessions of their speed curves, each session counting equally (no per-session lines), ± SEM over sessions (n = sessions, not jumps), with the dashed line at the mean of their mean speeds. Its slider only offers thresholds where every session has at least 10 jumps. It is built from the `speed_<bin>ms.npz` saved next to each session's page, so run all sessions together to keep it current.
+With more than one session, it also writes `figures/all/jumps/<embedding>/head_speed_around_jumps_<bin>ms.html` (the `all` button in the viewer): the mean over sessions of their speed curves, each session counting equally (no per-session lines), ± SEM over sessions (n = sessions, not jumps), with the dashed line at the mean of their mean speeds. Its slider only offers thresholds where every session has at least 10 jumps. It is built from the `head_speed_around_jumps_<bin>ms.npz` saved next to each session's page, so run all sessions together to keep it current.
 
 Speed comes from the 40 fps tracking, not the bins, so it is the same at every bin size: frames under `tracking.min_likelihood` are dropped, gaps over 0.25 s are not bridged, and x and y are smoothed with a 100 ms Gaussian before differentiating (`analyses/speed.py`).
 
 ```powershell
 python -m maze_umap jump-speed full --bin 100
 python -m maze_umap jump-speed full --bin 10
+```
+
+### `onset-umap-speed`: UMAP speed around movement onsets
+```
+python -m maze_umap onset-umap-speed EMBEDDING [--window S]
+```
+The jump-speed plot flipped: writes `jumps/<embedding>/umap_speed_around_onsets_<bin>ms.html`, the mean UMAP trajectory speed (embedding distance between consecutive bins divided by the bin length, so 10 ms and 100 ms share units) from `--window` seconds (3) before to after every movement onset (`analyses/onset.py`, params `movement_onset`), ± SEM over trials. The dashed line is the mean in-trial UMAP speed. With more than one session it also writes `figures/all/jumps/<embedding>/umap_speed_around_onsets_<bin>ms.html`: the mean of the sessions' curves ± SEM over sessions, from the `.npz` saved next to each session's page.
+
+```powershell
+python -m maze_umap onset-umap-speed full --bin 100
+python -m maze_umap onset-umap-speed full --bin 10
+```
+
+### `umap-vs-head-speed`: UMAP speed by head speed
+```
+python -m maze_umap umap-vs-head-speed EMBEDDING [--width W] [--max M]
+```
+Writes `jumps/<embedding>/umap_speed_by_head_speed_<bin>ms.html`: every in-trial UMAP step (consecutive bins) is paired with the head speed over the same interval (the clean speed, `analyses/speed.py`, averaged across the step from one bin centre to the next), the steps are binned by head speed (`--width` px/s wide, 10, from 0 to `--max`, 300), and each bin shows the mean UMAP speed (distance / bin length) ± SEM over trials (cluster-robust, trials as the units). Bins with steps from fewer than 10 trials are left out. With more than one session it also writes `figures/all/jumps/<embedding>/umap_speed_by_head_speed_<bin>ms.html`: the mean of the sessions' means ± SEM over sessions, only in bins every session has.
+
+```powershell
+python -m maze_umap umap-vs-head-speed full --bin 100
+python -m maze_umap umap-vs-head-speed full --bin 10
 ```
 
 ### `jump-raster`: every jump through every trial
@@ -213,6 +235,9 @@ python -m maze_umap video grid --session 26 --trials 40-45 --preview
 
 # a 10 ms video at 25 fps instead of 100 (every 4th bin), for checking jumps
 python -m maze_umap video jump_review --session 26 --embedding full --bin 10 --start 0 --duration 5014 --fps 25
+
+# moving / not moving and movement onsets to check by eye (params movement_onset), one frame per camera frame
+python -m maze_umap video movement_state --session 26 --bin 25 --trials 31-90
 
 # one PNG still, to check a layout
 python -m maze_umap video grid --session 26 --frame 4750

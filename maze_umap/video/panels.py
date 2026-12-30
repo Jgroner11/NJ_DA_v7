@@ -8,6 +8,9 @@ current moment onto a copy of it every frame, so no frame re-renders anything.
     BehaviourPanel   every trial's port coloured by trial type, block bands, a cursor
     MazePortsPanel   the maze panel with each port's centre ringed and numbered
     PortInfoPanel    start port (the previous trial's) and end port three ways, for the trial and its neighbours
+    MazeOnsetsPanel  the maze panel, framed green while moving, with a ring round the head at each movement onset
+    OnsetInfoPanel   time, trial, speed, moving / not moving and the onset count
+    SpeedPanel       scrolling head speed, green where moving, with the movement onsets
 
 Panels are `span` units wide and one unit high; a unit is params video.panel px.
 The 3D embeddings are drawn with a fixed orthographic camera (azimuth, elevation
@@ -359,5 +362,155 @@ class PortInfoPanel(Panel):
         text(14, "end = the trial's port; start = the previous trial's port", self.DIM)
 
 
+# ── movement states ──
+class _Onsets:
+    """The clean head speed, its moving / not-moving labels and the onsets (analyses.onset.detect),
+    computed once per session and shared by the panels."""
+    def __init__(self, session):
+        from ..analyses.onset import detect
+        o = detect(session)
+        self.t, self.v, self.moving, self.times, self.offsets = o['t'], o['v'], o['moving'], o['onsets'], o['offsets']
+        self.p = params()['movement_onset']
+        self.threshold = self.p['threshold']
+        self.colour = hex_rgb(self.p['color'])
+
+    @classmethod
+    def of(cls, session):
+        if not hasattr(session, '_onsets'):
+            session._onsets = cls(session)
+        return session._onsets
+
+    def index(self, now):
+        return min(np.searchsorted(self.t, now), len(self.t) - 1)
+
+    def since(self, now):
+        """(seconds since the latest onset, how many so far)."""
+        k = int(np.searchsorted(self.times, now, side='right'))
+        return (now - self.times[k - 1] if k else np.inf), k
+
+
+class MazeOnsetsPanel(MazePanel):
+    """The maze with a short trail, a green frame while the mouse is moving, and for FLASH_S after
+    each onset a ring round the head. No reward flash."""
+    TRAIL_S, FLASH_S = 2.0, 0.6
+
+    def __init__(self, session, unit, **kw):
+        super().__init__(session, unit, **kw)
+        self.o = _Onsets.of(session)
+        self.rewards = self.rewards[:0]
+
+    def draw(self, img, bin_index, trail_rows):
+        times = self.s.bins.time.to_numpy()
+        now = times[bin_index]
+        super().draw(img, bin_index, trail_rows[times[trail_rows] >= now - self.TRAIL_S])
+        d = ImageDraw.Draw(img)
+        if self.o.moving[self.o.index(now)]:
+            e = max(6, self.unit // 60)
+            d.rectangle([0, 0, self.w - 1, self.h - 1], outline=self.o.colour, width=e)
+        x, y = self.xy[bin_index]
+        if np.isfinite(x) and self.o.since(now)[0] < self.FLASH_S:
+            r = self.unit * 0.05
+            d.ellipse([x - r, y - r, x + r, y + r], outline=self.o.colour, width=max(4, self.unit // 80))
+
+
+class OnsetInfoPanel(Panel):
+    """Time, trial, speed, the state (MOVING / not moving), the onset count and the rule."""
+    def __init__(self, session, unit, w=None, h=None, **_):
+        super().__init__(session, unit, w, h)
+        self.o = _Onsets.of(session)
+
+    def background(self):
+        return Image.new('RGB', (self.w, self.h), BG)
+
+    def draw(self, img, bin_index, trail_rows):
+        b = self.s.bins.iloc[bin_index]
+        o, d = self.o, ImageDraw.Draw(img)
+        f = font(max(12, self.unit // 22))
+        big = font_bold(max(20, self.unit // 11))
+        small = font(max(10, self.unit // 30))
+        grey = (120, 120, 120)
+        i = o.index(b.time)
+        v = o.v[i]
+        lines = [f'session {self.s.info.session}   time {int(b.time // 60):d}:{b.time % 60:05.2f}  ({b.time:.1f} s)',
+                 f'trial {int(b.trial)}' if b.in_trial else 'between trials',
+                 f'speed {v:.0f} px/s' if np.isfinite(v) else 'speed: no tracking']
+        y = 14
+        for line in lines:
+            d.text((14, y), line, fill=INK, font=f)
+            y += f.size + 8
+        y += f.size // 2
+        d.text((14, y), 'MOVING' if o.moving[i] else 'not moving', fill=o.colour if o.moving[i] else grey, font=big)
+        y += big.size + 12
+        d.text((14, y), f'onset {o.since(b.time)[1]} of {len(o.times)}', fill=INK, font=f)
+        y += f.size + 8
+        p = o.p
+        for line in (f'moving: speed at or above {p["threshold"]} px/s',
+                     f'pauses under {p["min_pause_s"]:g} s count as moving',
+                     f'movements under {p["min_move_s"]:g} s count as not moving',
+                     'onset: switch from not moving to moving'):
+            d.text((14, y), line, fill=grey, font=small)
+            y += small.size + 4
+
+
+class SpeedPanel(Panel):
+    """Head speed from BEFORE_S before now to AFTER_S after it, scrolling, on a green background
+    where the mouse is labelled moving, with now as a vertical line, the threshold as a dashed line,
+    each onset as a green line and triangle, and tracking gaps shaded grey."""
+    BEFORE_S, AFTER_S, TOP = 4.0, 2.0, 250.0
+
+    def __init__(self, session, unit, w=None, h=None, **_):
+        super().__init__(session, unit, w or 2.4, h)
+        self.o = _Onsets.of(session)
+        self.x0, self.x1 = round(0.13 * unit), self.w - round(0.04 * unit)
+        self.row = max(16, unit // 18)
+        self.y0 = 8 + self.row + 6
+        self.y1 = self.h - round(0.1 * unit)
+        self.f = font(max(11, unit // 30))
+        self.tint = tuple(int(255 - 0.18 * (255 - c)) for c in self.o.colour)
+
+    def x_px(self, rel):
+        return self.x0 + (rel + self.BEFORE_S) / (self.BEFORE_S + self.AFTER_S) * (self.x1 - self.x0)
+
+    def y_px(self, v):
+        return self.y1 - np.clip(v / self.TOP, 0, 1) * (self.y1 - self.y0)
+
+    def background(self):
+        img = Image.new('RGB', (self.w, self.h), BG)
+        d = ImageDraw.Draw(img)
+        for v in (0, self.o.threshold, 100, int(self.TOP)):
+            d.text((self.x0 - 6, self.y_px(v)), str(v), fill=INK, font=self.f, anchor='rm')
+        d.text((self.x0 - 6, 8 + self.row / 2), 'onset', fill=self.o.colour, font=self.f, anchor='rm')
+        for s in range(-int(self.BEFORE_S), int(self.AFTER_S) + 1):
+            d.text((self.x_px(s), self.y1 + 5), 'now' if s == 0 else f'{s:+d} s', fill=INK, font=self.f, anchor='mt')
+        d.line([self.x0, self.y1, self.x1, self.y1], fill=INK, width=1)
+        d.text((self.x1, self.h - 2), 'head speed (px/s); green: moving', fill=(120, 120, 120), font=self.f, anchor='rb')
+        return img
+
+    def draw(self, img, bin_index, trail_rows):
+        o, d = self.o, ImageDraw.Draw(img)
+        now = self.s.bins.time.to_numpy()[bin_index]
+        lo, hi = now - self.BEFORE_S, now + self.AFTER_S
+        a, b = np.searchsorted(o.t, [lo, hi])
+        x, v, mv = self.x_px(o.t[a:b] - now), o.v[a:b], o.moving[a:b]
+        half = (o.t[1] - o.t[0]) / 2 * (self.x1 - self.x0) / (self.BEFORE_S + self.AFTER_S)
+        for q, m, ok in zip(x, mv, np.isfinite(v)):
+            if m or not ok:
+                d.rectangle([max(q - half, self.x0), self.y0, min(q + half + 1, self.x1), self.y1 - 1],
+                            fill=self.tint if ok else (225, 225, 225))
+        y = self.y_px(o.threshold)
+        for q in range(self.x0, self.x1, 12):
+            d.line([q, y, min(q + 6, self.x1), y], fill=(150, 150, 150), width=1)
+        k = o.times
+        for q in self.x_px(k[(k >= lo) & (k <= hi)] - now):
+            r = self.row * 0.4
+            d.polygon([(q - r, 10), (q + r, 10), (q, 6 + self.row)], fill=o.colour)
+            d.line([q, self.y0, q, self.y1], fill=o.colour, width=2)
+        y = self.y_px(v)
+        for j in np.flatnonzero(np.isfinite(v[:-1]) & np.isfinite(v[1:])):
+            d.line([x[j], y[j], x[j + 1], y[j + 1]], fill=(20, 20, 20), width=3)
+        d.line([self.x_px(0), self.y0 - 4, self.x_px(0), self.y1], fill=(200, 30, 30), width=2)
+
+
 PANELS = {'maze': MazePanel, 'maze_ports': MazePortsPanel, 'embedding': EmbeddingPanel, 'info': InfoPanel,
-          'behaviour': BehaviourPanel, 'port_info': PortInfoPanel}
+          'behaviour': BehaviourPanel, 'port_info': PortInfoPanel,
+          'maze_onsets': MazeOnsetsPanel, 'onset_info': OnsetInfoPanel, 'speed': SpeedPanel}
